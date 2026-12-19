@@ -11,13 +11,13 @@ const filters=['All','Plans','Sections','Elevations','Details','Schedules'];$('f
 function renderGrid(){let q=$('search').value.toLowerCase().trim();$('grid').innerHTML='';sheets.filter(s=>(active==='All'||s.cat===active)&&(s.title+' '+s.id).toLowerCase().includes(q)).forEach(s=>{let b=document.createElement('button');b.className='sheet';b.innerHTML='<img src="thumb-'+pad(s.n)+'.webp" alt="'+s.title+'" loading="lazy"><div class="sheetinfo"><small>'+s.id+' · '+s.cat+'</small><strong>'+s.title+'</strong></div>';b.onclick=()=>openSheet(s.n);$('grid').append(b)});if(!$('grid').children.length)$('grid').textContent='No matching drawings.';[...$('filters').children].forEach(b=>b.classList.toggle('active',b.textContent===active))}
 [...$('filters').children].forEach(b=>b.onclick=()=>{active=b.textContent;renderGrid()});$('search').oninput=renderGrid;renderGrid();
 function setZoom(z){zoom=Math.max(1,Math.min(5,z));const img=$('sheetImg'),v=$('sheetViewport');v.classList.toggle('zoomed',zoom>1);if(zoom===1){img.style.width='auto';img.style.height='auto';img.style.maxWidth='100%';img.style.maxHeight='100%';v.style.justifyContent='center';v.style.alignItems='center'}else{img.style.maxWidth='none';img.style.maxHeight='none';img.style.width=(v.clientWidth*zoom)+'px';img.style.height='auto';v.style.justifyContent='flex-start';v.style.alignItems='flex-start'}}
-function openSheet(n){current=Math.max(1,Math.min(29,n));const s=sheets[current-1];$('sheetId').textContent=s.id;$('sheetTitle').textContent=s.title;$('sheetImg').src='sheet-'+pad(current)+'.webp';$('sheetImg').alt=s.title;$('sheetPage').textContent=pad(current)+' / 29';if(!$('viewer').open)$('viewer').showModal();setZoom(1)}
+function openSheet(n){current=Math.max(1,Math.min(29,n));const s=sheets[current-1];$('sheetId').textContent=s.id;$('sheetTitle').textContent=s.title;$('sheetImg').src='sheet-'+pad(current)+'.webp';$('sheetImg').alt=s.title;$('sheetPage').textContent=pad(current)+' / 29';if(!$('viewer').open)$('viewer').showModal();setZoom(1);window.portfolioTrack?.('drawing_view',{sheet_id:s.id})}
 $('prevSheet').onclick=()=>openSheet(current-1);$('nextSheet').onclick=()=>openSheet(current+1);$('close').onclick=()=>$('viewer').close();$('fit').onclick=()=>setZoom(1);$('zoomIn').onclick=()=>setZoom(zoom+.5);$('zoomOut').onclick=()=>setZoom(zoom-.5);
 $('sheetViewport').addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setZoom(zoom+(e.deltaY<0?.25:-.25))}},{passive:false});let pan=null;$('sheetViewport').onpointerdown=e=>{if(zoom===1)return;pan=[e.clientX,e.clientY,$('sheetViewport').scrollLeft,$('sheetViewport').scrollTop];$('sheetViewport').setPointerCapture(e.pointerId)};$('sheetViewport').onpointermove=e=>{if(pan){$('sheetViewport').scrollLeft=pan[2]+pan[0]-e.clientX;$('sheetViewport').scrollTop=pan[3]+pan[1]-e.clientY}};$('sheetViewport').onpointerup=$('sheetViewport').onpointercancel=()=>pan=null;
 document.addEventListener('keydown',e=>{if($('viewer').open){if(e.key==='ArrowLeft')openSheet(current-1);if(e.key==='ArrowRight')openSheet(current+1)}});
 const levels=Array.from({length:16},(_,i)=>i-2);function levelName(f){return f===-2?'Basement 2':f===-1?'Basement 1':f===0?'Ground floor':f===13?'Floor 13 / Roof':'Floor '+f}
 $('floor').innerHTML=levels.map(f=>'<option value="'+f+'">'+levelName(f)+'</option>').join('');$('floor').value=0;
-function setMode(m){if(mode!==m){c?.animate?.([{opacity:.3,transform:'scale(.98)'},{opacity:1,transform:'scale(1)'}],{duration:400,easing:'ease-out'})}mode=m;[...$('modes').children].forEach(b=>b.classList.toggle('active',b.dataset.mode===m));$('viewStatus').textContent=({whole:'Full model',floor:levelName(floor)+' · isolated',section:'Section cut · '+Math.round(cut*100)+'%',explode:'Exploded floor plates'})[m]}
+function setMode(m){if(mode!==m){c?.animate?.([{opacity:.3,transform:'scale(.98)'},{opacity:1,transform:'scale(1)'}],{duration:400,easing:'ease-out'})}if(mode!==m)window.portfolioTrack?.('model_mode',{view_mode:m});mode=m;[...$('modes').children].forEach(b=>b.classList.toggle('active',b.dataset.mode===m));$('viewStatus').textContent=({whole:'Full model',floor:levelName(floor)+' · isolated',section:'Section cut · '+Math.round(cut*100)+'%',explode:'Exploded floor plates'})[m]}
 [...$('modes').children].forEach(b=>b.onclick=()=>setMode(b.dataset.mode));$('floor').onchange=e=>{floor=+e.target.value;setMode('floor')};$('cut').oninput=e=>{cut=+e.target.value/100;$('cutVal').textContent=e.target.value+'%';setMode('section')};$('autospin').onchange=e=>spin=e.target.checked;$('reset').onclick=()=>{angle=-.65;elev=.49;scale=1;cut=.5;$('cut').value=50;$('cutVal').textContent='50%';setMode('whole')};
 function selectLinked(n){if(n===4)floor=-1;else if(n===5)floor=-2;else if(n===7)floor=0;else if(n===8)floor=1;else if(n===9||n===10)floor=3;else if(n===11)floor=13;else floor=0;$('floor').value=floor;setMode(n>=12&&n<=14?'section':n>=4&&n<=11?'floor':n>=21&&n<=25?'section':'whole');if(n>=12&&n<=14){cut=[.38,.5,.65][n-12];$('cut').value=Math.round(cut*100);$('cutVal').textContent=Math.round(cut*100)+'%';setMode('section')} $('model').scrollIntoView({behavior:'smooth'})}
 $('toModel').onclick=()=>{$('viewer').close();selectLinked(current)};$('linkedDrawing').onclick=()=>openSheet(mode==='section'?12:mode==='floor'?floor===-2?5:floor===-1?4:floor===0?7:floor===1?8:floor===13?11:9:2);
@@ -220,7 +220,7 @@ function startIntro(){
  mode='whole';setMode('whole');x=y=gap=0;scale=1;parts.selectedIndex=0;
  perspectiveSwitch.checked=false;$('proj').textContent='Orthographic';
  textureSwitch.checked=true;spin=$('autospin').checked=true;
- tour='running';elapsed=0;prev=null;pt=null;selectedTag=-1;dirty=true;
+ tour='running';window.portfolioTrack?.('model_animation_start');elapsed=0;prev=null;pt=null;selectedTag=-1;dirty=true;
  $('hoverTip').style.display='none';
 }
 layout.addEventListener('pointerenter',()=>{hovered=true});
@@ -267,7 +267,7 @@ function tourStep(now,r){
  const status=t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
  if($('viewStatus').textContent!==status)$('viewStatus').textContent=status;
  dirty=true;selectedTag=-1;pt=null;
- if(t===20){a=.28;stopIntro()}
+ if(t===20){window.portfolioTrack?.('model_animation_complete');a=.28;stopIntro()}
 }
 function frame(){
 requestAnimationFrame(frame);let r=c.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight){prev=null;enteredAt=null;return}
