@@ -15,3 +15,16 @@
 .film.large video{height:0;flex:1}
 .film #viewStatus{display:block;line-height:1.4}
 @media(max-width:640px){.film video{height:auto;aspect-ratio:3/2}.film .viewbottom{padding:12px}.film #viewStatus{font-size:10px}}
+#sunBox summary{list-style:none;display:flex;align-items:center;gap:6px;background:white;border:1px solid #ccc4be;color:#7d132a;padding:0 11px;height:35px;font:600 13px Arial;cursor:pointer}
+#sunBox summary::-webkit-details-marker{display:none}
+#sunBox[open] summary{color:white;background:#7d132a}
+.sunMenu{position:absolute;z-index:5;top:61px;left:clamp(12px,16%,180px);width:min(265px,calc(100% - 24px));padding:18px;background:#fff;border:1px solid #d9d4d1;box-shadow:0 10px 36px #29121917;display:grid;gap:10px;max-height:calc(100% - 80px);overflow:auto;letter-spacing:0;font-size:14px;color:#292526}
+.sunMenu label{display:flex;align-items:center;gap:8px}.sunMenu output{margin-left:auto;color:#7d132a}.sunMenu input{accent-color:#7d132a}.sunMenu input[type=range]{width:100%;height:28px;margin:0}.sunMenu input[type=checkbox]{width:18px;height:18px}
+.film #sunBox{display:none}.viewtop{position:static}.modelleft>*{flex-shrink:0}.modelleft{overscroll-behavior:contain}.viewtop .switches{flex-wrap:wrap}
+@media(max-width:1180px){.viewtop #viewStatus{display:none}.hero>*,.bookbar>*,.sectiontop>*{min-width:0}.bookbar{flex-wrap:wrap}.viewbottom{flex-wrap:wrap}}
+@media(max-width:900px){.model-layout .modelleft{display:flex;top:62px;z-index:3;max-width:100%;width:min(320px,100%);box-shadow:4px 6px 16px #0001}.model-layout.fold .modelleft{visibility:hidden}.viewtop button,#expand,#sunBox summary{height:42px}.viewtop{gap:5px}.sunMenu{top:60px;left:auto;right:12px}.viewport{min-height:0!important}canvas{height:58svh;min-height:340px}.model-layout.large canvas{min-height:0;height:0}.modelleft select,input[type=search]{font-size:16px}.modelleft button,.modaltools button,.modalfoot button{min-height:40px}.modelleft input[type=range]{height:26px}.modalfoot,.modalhead{flex-wrap:wrap}.herofoot{flex-wrap:wrap}.heroimage img{max-width:100%}.model-layout:not(.large){min-height:0}}
+@media(max-width:640px){.herotext h1{font-size:min(16vw,88px)}.viewtop .switches{width:100%;justify-content:space-between;padding:5px 3px}.viewbottom{padding:10px 12px}.modalhead{padding:8px}.modalhead h3{font-size:15px}.modaltools button,.modalfoot button:not(.primary),.modalfoot a{font-size:12px;padding:8px}.modalfoot{justify-content:center}.viewtop #panel{min-width:105px}.sectiontop h2{font-size:clamp(32px,9vw,52px)}header nav{flex-wrap:wrap}header .pdf{white-space:nowrap}.bookbar input{max-width:100%}.sectiontop input{max-width:100%}footer{flex-wrap:wrap}.large .viewbottom span{display:none}}
+@media(max-height:520px) and (orientation:landscape){.large .viewbottom{display:none}.large .viewtop{padding:4px 8px}.large .modelleft,.large .sunMenu{top:51px}}
+#sheetViewport{touch-action:pan-x pan-y}
+#sheetViewport.zoomed{touch-action:none}
+@media(max-width:900px){.viewtop .switches label{min-height:32px}.model-layout:not(.film) .viewport{padding-bottom:env(safe-area-inset-bottom)}.large .viewtop{padding-top:max(6px,env(safe-area-inset-top))}}

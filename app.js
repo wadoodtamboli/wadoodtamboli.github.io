@@ -10,7 +10,7 @@ $('bookStrip').innerHTML=spreadNames.map((x,i)=>'<button title="'+x+'" aria-labe
 const filters=['All','Plans','Sections','Elevations','Details','Schedules'];$('filters').innerHTML=filters.map(x=>'<button>'+x+'</button>').join('');
 function renderGrid(){let q=$('search').value.toLowerCase().trim();$('grid').innerHTML='';sheets.filter(s=>(active==='All'||s.cat===active)&&(s.title+' '+s.id).toLowerCase().includes(q)).forEach(s=>{let b=document.createElement('button');b.className='sheet';b.innerHTML='<img src="thumb-'+pad(s.n)+'.webp" alt="'+s.title+'" loading="lazy"><div class="sheetinfo"><small>'+s.id+' · '+s.cat+'</small><strong>'+s.title+'</strong></div>';b.onclick=()=>openSheet(s.n);$('grid').append(b)});if(!$('grid').children.length)$('grid').textContent='No matching drawings.';[...$('filters').children].forEach(b=>b.classList.toggle('active',b.textContent===active))}
 [...$('filters').children].forEach(b=>b.onclick=()=>{active=b.textContent;renderGrid()});$('search').oninput=renderGrid;renderGrid();
-function setZoom(z){zoom=Math.max(1,Math.min(5,z));const img=$('sheetImg'),v=$('sheetViewport');if(zoom===1){img.style.width='auto';img.style.height='auto';img.style.maxWidth='100%';img.style.maxHeight='100%';v.style.justifyContent='center';v.style.alignItems='center'}else{img.style.maxWidth='none';img.style.maxHeight='none';img.style.width=(v.clientWidth*zoom)+'px';img.style.height='auto';v.style.justifyContent='flex-start';v.style.alignItems='flex-start'}}
+function setZoom(z){zoom=Math.max(1,Math.min(5,z));const img=$('sheetImg'),v=$('sheetViewport');v.classList.toggle('zoomed',zoom>1);if(zoom===1){img.style.width='auto';img.style.height='auto';img.style.maxWidth='100%';img.style.maxHeight='100%';v.style.justifyContent='center';v.style.alignItems='center'}else{img.style.maxWidth='none';img.style.maxHeight='none';img.style.width=(v.clientWidth*zoom)+'px';img.style.height='auto';v.style.justifyContent='flex-start';v.style.alignItems='flex-start'}}
 function openSheet(n){current=Math.max(1,Math.min(29,n));const s=sheets[current-1];$('sheetId').textContent=s.id;$('sheetTitle').textContent=s.title;$('sheetImg').src='sheet-'+pad(current)+'.webp';$('sheetImg').alt=s.title;$('sheetPage').textContent=pad(current)+' / 29';if(!$('viewer').open)$('viewer').showModal();setZoom(1)}
 $('prevSheet').onclick=()=>openSheet(current-1);$('nextSheet').onclick=()=>openSheet(current+1);$('close').onclick=()=>$('viewer').close();$('fit').onclick=()=>setZoom(1);$('zoomIn').onclick=()=>setZoom(zoom+.5);$('zoomOut').onclick=()=>setZoom(zoom-.5);
 $('sheetViewport').addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setZoom(zoom+(e.deltaY<0?.25:-.25))}},{passive:false});let pan=null;$('sheetViewport').onpointerdown=e=>{if(zoom===1)return;pan=[e.clientX,e.clientY,$('sheetViewport').scrollLeft,$('sheetViewport').scrollTop];$('sheetViewport').setPointerCapture(e.pointerId)};$('sheetViewport').onpointermove=e=>{if(pan){$('sheetViewport').scrollLeft=pan[2]+pan[0]-e.clientX;$('sheetViewport').scrollTop=pan[3]+pan[1]-e.clientY}};$('sheetViewport').onpointerup=$('sheetViewport').onpointercancel=()=>pan=null;
@@ -29,7 +29,7 @@ let p=g.createProgram();
 function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
 shader(g.VERTEX_SHADER,`
 layout(location=0) in vec3 xyz;layout(location=1) in vec3 extra;
-uniform vec4 cam,pan,clipper,opts;uniform int passId;uniform float perspectiveOn;out vec3 pos;out vec2 uv;flat out int tag;
+uniform mat3 sunBasis;out vec3 solar;uniform vec4 cam,pan,clipper,opts;uniform int passId;uniform float perspectiveOn;out vec3 pos;out vec2 uv;flat out int tag;
 void main(){tag=int(extra.z);uv=extra.xy/240.;pos=xyz/vec3(200.,400.,1000.)+vec3(20.,0.,19.);
 if(passId==2){pos=xyz;tag=7<<11;}
 if(passId==3){
@@ -39,6 +39,8 @@ pos=clipper.x>.5?vec3(clipper.w,t):clipper.y>.5?vec3(t.x,clipper.w,t.y):vec3(t,c
 // Keep terrain and foundations together while the upper floors separate in the opening.
 int storey=tag>>11;
 vec3 v=pos;v.z+=float((opts.x< -1.5?max(2,storey):storey)-7)*pan.z-pan.w;
+solar=(sunBasis*vec3(v.xy,v.z+pan.w-18.))/vec3(165.,165.,215.);
+if(passId==4){gl_Position=vec4(solar,1.);return;}
 float a=cam.x,b=cam.y;
 int mat=tag&63,kind=(tag>>6)&31;
 // Submillimetre priority between overlapping finishes, pavement and soil.
@@ -47,9 +49,17 @@ if(passId>=2)bias=0.;
 vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*v.xy;
 gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(b)-v.z*sin(b)-bias)/270.,1.+perspectiveOn*(q.y*cos(b)-v.z*sin(b))/205.);}`);
 shader(g.FRAGMENT_SHADER,`
-in vec3 pos;in vec2 uv;flat in int tag;out vec4 frag;
+uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
+in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;out vec4 frag;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
 void main(){if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+int filterId=int(opts.y);
+if(filterId==1&&k!=8&&k!=15&&k!=16)discard;
+if(filterId==2&&(k<4||k==10||k==11))discard;
+if(filterId==3&&k<17)discard;if(filterId==4&&k==9)discard;
+if(opts.x>=0.&&(passId==1?pos.z>=opts.z:(pos.z<opts.z||pos.z>opts.w)))discard;
+if(dot(pos,clipper.xyz)>clipper.w)discard;
+if(passId==4){frag=vec4(1.);return;}
 vec4 base=colors[m];
 vec2 coords=vec2(uv.x,1.-uv.y);
 if((m==40||m==39||m==50||m==10||m==23)&&abs(n.z)>.95){
@@ -62,15 +72,17 @@ if((m==38||m==39||m==40||m==23||m==50)&&abs(n.z)>.95){
 }
 vec3 clay=m==20||m==21||m==22?vec3(.58,.62,.64):vec3(.945);
 col=mix(clay,col,textured);
-int filterId=int(opts.y);
-if(filterId==1&&k!=8&&k!=15&&k!=16)discard;
-if(filterId==2&&(k<4||k==10||k==11))discard;
-if(filterId==3&&k<17)discard;if(filterId==4&&k==9)discard;
-if(opts.x>=0.&&(passId==1?pos.z>=opts.z:(pos.z<opts.z||pos.z>opts.w)))discard;
-if(dot(pos,clipper.xyz)>clipper.w)discard;
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
-float light=.68+.29*max(0.,dot(n,normalize(vec3(-.45,-.6,1.))))+.09*n.z;
+
+float direct=max(dot(n,sunlight),0.);
+float visibility=1.;
+vec3 sc=solar*.5+.5;
+if(texel>0. && direct>0. && all(lessThan(abs(solar),vec3(.998)))){
+ sc.z-=.00011+texel*1.0*min(4.,sqrt(max(0.,1.-direct*direct))/max(.05,direct));
+ visibility=texture(shadowTex,sc);
+}
+float light=.59+.10*n.z+.47*direct*visibility;
 frag=vec4(mix(col*light,vec3(.75,.1,.22),tag==focusTag&&clipper.w>250.?.52:0.),1.);}`);
 g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));g.useProgram(p);
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
@@ -84,6 +96,41 @@ const textureSwitch=$('textures'),perspectiveSwitch=$('perspective');
 textureSwitch.onchange=perspectiveSwitch.onchange=()=>{dirty=true;$('proj').textContent=perspectiveSwitch.checked?'Perspective':'Orthographic'};
 const values=new Int16Array(buf),capVAO=g.createVertexArray(),capBuffer=g.createBuffer();
 g.bindVertexArray(capVAO);g.bindBuffer(g.ARRAY_BUFFER,capBuffer);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,3,g.FLOAT,false,12,0);g.bindVertexArray(null);
+const sun=$('sunBox'),az=$('azimuth'),alt=$('altitude'),cast=$('shadows');
+const res=Math.min(g.getParameter(g.MAX_TEXTURE_SIZE),matchMedia('(pointer:coarse)').matches?2048:4096);
+const depth=g.createTexture(),fb=g.createFramebuffer();
+g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,depth);
+g.texStorage2D(g.TEXTURE_2D,1,g.DEPTH_COMPONENT24,res,res);
+for(let [k,v] of [[g.TEXTURE_MIN_FILTER,g.LINEAR],[g.TEXTURE_MAG_FILTER,g.LINEAR],[g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE],[g.TEXTURE_COMPARE_MODE,g.COMPARE_REF_TO_TEXTURE]])g.texParameteri(g.TEXTURE_2D,k,v);
+g.bindFramebuffer(g.FRAMEBUFFER,fb);g.framebufferTexture2D(g.FRAMEBUFFER,g.DEPTH_ATTACHMENT,g.TEXTURE_2D,depth,0);
+g.drawBuffers([g.NONE]);g.readBuffer(g.NONE);
+if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw Error('Shadow buffer unavailable');
+g.bindFramebuffer(g.FRAMEBUFFER,null);g.uniform1i(loc('shadowTex'),1);g.activeTexture(g.TEXTURE0);
+const dummy=g.createTexture();
+g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,dummy);
+g.texStorage2D(g.TEXTURE_2D,1,g.DEPTH_COMPONENT24,1,1);
+g.texParameteri(g.TEXTURE_2D,g.TEXTURE_COMPARE_MODE,g.COMPARE_REF_TO_TEXTURE);
+g.bindTexture(g.TEXTURE_2D,depth);g.activeTexture(g.TEXTURE0);
+let shadowKey='';
+function updateSun(){
+ $('azVal').value=az.value+'°';$('altVal').value=alt.value+'°';dirty=true;
+}
+sun.oninput=updateSun;
+$('sunReset').onclick=()=>{az.value=315;alt.value=42;cast.checked=true;updateSun()};
+document.addEventListener('pointerdown',e=>{if(!sun.contains(e.target))sun.open=false});
+function shadowPass(){
+ const key=[az.value,alt.value,mode,floor,parts.selectedIndex,axis.selectedIndex,limit,gap,tour].join();
+ g.uniform1f(loc('texel'),cast.checked?1/res:0);
+ const A=az.value*Math.PI/180,H=alt.value*Math.PI/180,u=Math.cos(A),v=Math.sin(A),r=Math.cos(H),t=Math.sin(H);
+ g.uniform3f(loc('sunlight'),v*r,-u*r,t);
+ if(!cast.checked||key===shadowKey)return;
+ shadowKey=key;
+ g.uniformMatrix3fv(loc('sunBasis'),false,[u,-v*t,-v*r,v,u*t,u*r,0,r,-t]);
+ g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,dummy);
+ g.bindFramebuffer(g.FRAMEBUFFER,fb);g.viewport(0,0,res,res);g.clear(g.DEPTH_BUFFER_BIT);
+ g.uniform1i(loc('passId'),4);g.drawArrays(g.TRIANGLES,0,buf.byteLength/12);
+ g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,c.width,c.height);g.bindTexture(g.TEXTURE_2D,depth);g.activeTexture(g.TEXTURE0);
+}
 let capKey='',count=0;
 // During the rising section, only visit triangles spanning the current metre.
 let bins=null;
@@ -237,20 +284,28 @@ let z=mode==='floor'?heights[floor+2]:18,s=Math.min(w/165,h/(108+gap*15))*2*scal
 g.uniform4f(loc('cam'),a,b,s/w,s/h);g.uniform4f(loc('pan'),x,y,gap,z);
 g.uniform4f(loc('opts'),mode==='floor'?floor+2:tour==='running'?-2:-1,parts.selectedIndex,floor===-2?-15:z-.35,(heights[floor+3]||55)-.35);
 g.uniform4f(loc('clipper'),+(i===0),+(i===1),+(i===2),limit);
-if(pt){render(-2);let d=new Uint8Array(4);g.readPixels(Math.floor(pt[0]*w/r.width),h-1-Math.floor(pt[1]*h/r.height),1,1,g.RGBA,g.UNSIGNED_BYTE,d);
+shadowPass();if(pt){render(-2);let d=new Uint8Array(4);g.readPixels(Math.floor(pt[0]*w/r.width),h-1-Math.floor(pt[1]*h/r.height),1,1,g.RGBA,g.UNSIGNED_BYTE,d);
 let [m,k,l]=Array.from(d,v=>v-1);selectedTag=m<0?-1:m+64*k+2048*l;let tip=$('hoverTip');tip.style.display=m<0?'none':'block';
 if(m>=0){let info=kinds[k]+' · '+materials[m][0]+' · '+levelName(l-2)+' ('+heights[l]+' m)';tip.textContent=info;tip.style.left='12px';tip.style.top=(c.offsetTop+8)+'px';if(pt[2])$('details').textContent=info}pt=null}
 render(selectedTag)}
 g.uniform4fv(loc('colors[0]'),colors.flat());$('viewStatus').textContent='WD04 · 16 levels';frame();
 Promise.allSettled(materials.map(async([name,rgb,t],i)=>{if(!t)return;let im=new Image();im.src=pics[i];await im.decode();let tile=document.createElement("canvas");tile.width=tile.height=256;let ctx=tile.getContext("2d");ctx.drawImage(im,0,0);let pixels=new Uint8Array(ctx.getImageData(0,0,256,256).data.buffer);g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL,false);g.texSubImage3D(g.TEXTURE_2D_ARRAY,0,0,0,i,256,256,1,g.RGBA,g.UNSIGNED_BYTE,pixels);colors[i][3]=1})).then(()=>{g.generateMipmap(g.TEXTURE_2D_ARRAY);g.uniform4fv(loc('colors[0]'),colors.flat());ready=true;dirty=true});
-c.onpointerdown=e=>{drag=[e.offsetX,e.offsetY,a,b,x,y];c.setPointerCapture(e.pointerId)};
-c.onpointermove=e=>{if(tour!=='done')return;if(!drag){pt=[e.offsetX,e.offsetY];return}let dx=e.offsetX-drag[0],dy=e.offsetY-drag[1];if(e.shiftKey){x=drag[4]+dx*165/c.clientWidth/scale;y=drag[5]-dy*165/c.clientWidth/scale}else{a=drag[2]+dx*.008;b=Math.min(1.57,Math.max(-1.5,drag[3]+dy*.008))}dirty=true};
-c.onpointerup=e=>{if(drag&&Math.hypot(e.offsetX-drag[0],e.offsetY-drag[1])<5)pt=[e.offsetX,e.offsetY,true];drag=null};
+const points=new Map();let pinch=null;
+const gesture=()=>{let [p,q]=[...points.values()];return [Math.max(1,Math.hypot(p[0]-q[0],p[1]-q[1])),(p[0]+q[0])/2,(p[1]+q[1])/2]};
+c.onpointerdown=e=>{points.set(e.pointerId,[e.clientX,e.clientY]);c.setPointerCapture(e.pointerId);
+if(points.size>=2){pinch=[...gesture(),scale,x,y];drag=null;tapped=-1000;return}
+drag=[e.offsetX,e.offsetY,a,b,x,y];c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(tour!=='done')return;if(points.has(e.pointerId))points.set(e.pointerId,[e.clientX,e.clientY]);
+if(pinch&&points.size>=2){let [d,m,n]=gesture();scale=Math.max(.35,Math.min(25,pinch[3]*d/pinch[0]));let factor=Math.max(165/c.clientWidth,(108+gap*15)/c.clientHeight)/scale;x=pinch[4]+(m-pinch[1])*factor;y=pinch[5]-(n-pinch[2])*factor;dirty=true;pt=null;return}
+if(!drag){pt=[e.offsetX,e.offsetY];return}let dx=e.offsetX-drag[0],dy=e.offsetY-drag[1];if(e.shiftKey){x=drag[4]+dx*165/c.clientWidth/scale;y=drag[5]-dy*165/c.clientWidth/scale}else{a=drag[2]+dx*.008;b=Math.min(1.57,Math.max(-1.5,drag[3]+dy*.008))}dirty=true};
+c.onpointercancel=()=>{points.clear();pinch=drag=null};
+c.onpointerup=e=>{points.delete(e.pointerId);if(pinch){if(!points.size)pinch=null;drag=null;return}if(drag&&Math.hypot(e.offsetX-drag[0],e.offsetY-drag[1])<5)pt=[e.offsetX,e.offsetY,true];drag=null};
 c.onpointerleave=()=>{pt=null;selectedTag=-1;dirty=true;$('hoverTip').style.display='none'};
 c.onwheel=e=>{if(tour!=='done'&&!e.ctrlKey)return;if(tour!=='done')stopIntro();e.preventDefault();scale=Math.min(25,Math.max(.35,scale*Math.exp(-e.deltaY*.001)))};
 axis.onchange=()=>setMode('section');$('reset').addEventListener('click',()=>{a=.28;b=.46;x=y=0;parts.selectedIndex=axis.selectedIndex=0;textureSwitch.checked=true;spin=$('autospin').checked=false;dirty=true});
 }
 const layout=document.querySelector('.model-layout'),side=layout.querySelector('aside');
+if(matchMedia('(pointer:coarse)').matches)document.querySelector('.viewbottom span').textContent='Drag to orbit · Pinch to zoom · Two fingers to pan';
 function fold(hide){layout.classList.toggle('fold',hide);side.inert=hide;$('panel').setAttribute('aria-expanded',!hide);$('panel').textContent=hide?'Show settings':'Hide settings'}
 fold(innerWidth<901);$('panel').onclick=()=>fold(!layout.classList.contains('fold'));
 function enlarge(on){layout.classList.toggle('large',on);document.body.style.overflow=on?'hidden':'';$('expand').title=on?'Exit expanded view':'Expand view';$('expand').setAttribute('aria-label',$('expand').title);$('expand').setAttribute('aria-pressed',on);if(on)fold(true)}
