@@ -28,8 +28,8 @@ body{background:#fdfdfc}header{background:#fdfdfcf7;border-color:#dedede}.grid{c
 <script>
 const modal=document.querySelector('dialog');
 for(const [id,name,place,year] of [[224,'Cultural Center','Orchha','2024–25'],[228,'Architectural School Design','New Delhi','2025–26'],[220,'Blueview Convention Center','Goa','2025–26'],[216,'Working Drawings','Goa','2025–26']]){
-let live=id===216||id===224,t=document.createElement(live?'a':'button');t.className='tile';if(live)t.href=id===224?'orchha.html':'goa.html';else t.onclick=()=>{modal.querySelector('h3').textContent=name;modal.showModal()};
-t.innerHTML='<div class="art"><img src="'+id+'.png" alt=""></div><h3>'+name+'</h3><span>'+place+' / '+year+'</span><strong>'+(id===224?'3D explorer':live?'Drawings & 3D explorer':'Work will be added soon')+'</strong>';document.querySelector('.grid').append(t)}
+let live=id===216||id===224||id===228,t=document.createElement(live?'a':'button');t.className='tile';if(live)t.href=id===228?'school.html':id===224?'orchha.html':'goa.html';else t.onclick=()=>{modal.querySelector('h3').textContent=name;modal.showModal()};
+t.innerHTML='<div class="art"><img src="'+id+'.png" alt=""></div><h3>'+name+'</h3><span>'+place+' / '+year+'</span><strong>'+(id===224||id===228?'3D explorer':live?'Drawings & 3D explorer':'Work will be added soon')+'</strong>';document.querySelector('.grid').append(t)}
 for(const [title,items] of [['Technical drawing','AutoCAD 9,Archicad 10'],['3D modelling','Rhino 9,Archicad 10,Grasshopper 8,SketchUp 6,Blender 4'],['Rendering','Enscape 10,Twinmotion 8,D5 6'],['Design & post-production','Photoshop 10,Illustrator 8,Figma 8,After Effects 6']]){
 document.querySelector('#tools').innerHTML+='<section><h4>'+title+'</h4>'+items.split(',').map(item=>{
 let parts=item.split(' '),score=Number(parts.pop()),name=parts.join(' ');
