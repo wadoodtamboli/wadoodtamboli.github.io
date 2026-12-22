@@ -1,4 +1,5 @@
 const $=id=>document.getElementById(id), pad=n=>String(n).padStart(2,'0');
+$('textures').checked=$('textures').defaultChecked=false;
 const titles=['Cover page','Site plan','Setting out plan','Basement 1 plan','Basement 2 plan','Column layout','Ground floor plan','First floor plan','Typical floor plan','Typical floor framing plan','Terrace / roof plan','Section 1','Section 2','Section 3','Elevation 01','Elevation 02','Elevation 03','Elevation 04','Toilet plans','Toilet interior elevations','Core layouts 1','Core sections','Fire tower','Fire tower sections','Ramp','Facade details','Door & window schedule','Opening details','Fire door & window details'];
 const sheets=titles.map((title,i)=>({n:i+1,title,id:i===0?'A0':i<=10?'A'+(100+i):i<=17?'A'+(201+i-11):i<=25?'A'+(301+i-18):'A'+(401+i-26),cat:i===0?'Cover':i<=10?'Plans':i<=13?'Sections':i<=17?'Elevations':i<=25?'Details':'Schedules'}));
 const spreadNames=['Cover','Drawing index','Site & setting out','Basement plans','Column & ground floor','First & typical floor','Framing & roof','Building sections','Section & elevation','Elevations','Elevation & washrooms','Interior & core','Core & fire tower','Fire tower & ramp','Façade & schedule','Opening details','Graphic studies','Back cover'];
@@ -24,7 +25,7 @@ $('toModel').onclick=()=>{$('viewer').close();selectLinked(current)};$('linkedDr
 const c=$('scene'),g=c.getContext('webgl2',{stencil:true,antialias:true,preserveDrawingBuffer:true});
 async function init(){
 
-let buf=await new Response(new Blob([Uint8Array.from(atob(raw),x=>x.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+let buf=await new Response(new Blob([Uint8Array.fromBase64?Uint8Array.fromBase64(raw):(()=>{const str=atob(raw),bytes=new Uint8Array(str.length);for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);return bytes})()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 let p=g.createProgram();
 function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
 shader(g.VERTEX_SHADER,`
@@ -207,9 +208,10 @@ draw(3);g.disable(g.STENCIL_TEST);
 let ready=false,tour=matchMedia('(prefers-reduced-motion: reduce)').matches?'done':'waiting';
 let elapsed=0,prev=null,enteredAt=null,hovered=false,reveal=300,finish=1,orbitZoom=1;
 const ease=t=>t*t*(3-2*t);
+let restoreTexture=false;
 function stopIntro(){
  if(tour==='running'){
-   spin=$('autospin').checked=false;gap=0;textureSwitch.checked=true;
+   spin=$('autospin').checked=false;gap=0;textureSwitch.checked=restoreTexture;
    reveal=300;finish=1;orbitZoom=1;b=.46;dirty=true;
    $('viewStatus').textContent='Full model';
  }
@@ -219,6 +221,7 @@ function startIntro(){
  if(!ready){hovered=true;return}
  mode='whole';setMode('whole');x=y=gap=0;scale=1;parts.selectedIndex=0;
  perspectiveSwitch.checked=false;$('proj').textContent='Orthographic';
+ if(tour!=='running')restoreTexture=textureSwitch.checked;
  textureSwitch.checked=true;spin=$('autospin').checked=true;
  tour='running';window.portfolioTrack?.('model_animation_start');elapsed=0;prev=null;pt=null;selectedTag=-1;dirty=true;
  $('hoverTip').style.display='none';
@@ -248,8 +251,8 @@ function tourStep(now,r){
  if(tour==='waiting'&&mode!=='whole'){tour='done';dirty=true}
  if(tour==='waiting'&&ready){
    let ratio=visible/Math.min(innerHeight,r.height);
-   if(ratio>=.62){enteredAt??=now}else enteredAt=null;
-   if((ratio>.22&&(hovered||layout.matches(':hover')))||(enteredAt!==null&&now-enteredAt>=550))startIntro()
+   if(ratio>=.62||(ratio>.22&&hovered)){enteredAt??=now}else enteredAt=null;
+   if(enteredAt!==null&&now-enteredAt>=1400)startIntro()
  }
  if(tour!=='running')return;
  if(document.hidden||visible<.18*Math.min(r.height,innerHeight)||$('viewer').open){prev=null;return}
@@ -262,7 +265,7 @@ function tourStep(now,r){
  orbitZoom=.79+.21*ramp(14,20);
  reveal=t<8?-11.62+61.1*(.68*t/8+.32*ramp(0,8)):300;
  gap=4.9*(ramp(9.6,12.3)-ramp(16.7,19.4));
- finish=1-ramp(12.6,13.45)+ramp(15.15,16.05);
+ finish=1-ramp(12.6,13.45)+ramp(15.15,16.05)-(restoreTexture?0:ramp(18.8,20));
  textureSwitch.checked=finish>=.5;
  const status=t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
  if($('viewStatus').textContent!==status)$('viewStatus').textContent=status;
@@ -277,12 +280,12 @@ if(key!==last){last=key;dirty=true}
 if(spin&&tour!=='running'){a+=.006;dirty=true}
 let target=tour==='running'?gap:mode==='explode'?3:0,i=reveal<300?2:axis.selectedIndex,end=reveal<300?reveal:mode==='section'?[-80+160*cut,-60+120*cut,-11+61*cut][i]:300;
 if(Math.abs(gap-target)>.01||limit!==end){gap+=(target-gap)*.18;limit=end;dirty=true}
-if(tour==='waiting'){if(!dirty)return;g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);dirty=false;return}
+
 if(!dirty&&!pt)return;dirty=false;
 let w=Math.round(r.width*Math.min(1.5,devicePixelRatio)),h=Math.round(r.height*Math.min(1.5,devicePixelRatio));if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
 let z=mode==='floor'?heights[floor+2]:18,s=Math.min(w/165,h/(108+gap*15))*2*scale*orbitZoom;
 g.uniform4f(loc('cam'),a,b,s/w,s/h);g.uniform4f(loc('pan'),x,y,gap,z);
-g.uniform4f(loc('opts'),mode==='floor'?floor+2:tour==='running'?-2:-1,parts.selectedIndex,floor===-2?-15:z-.35,(heights[floor+3]||55)-.35);
+g.uniform4f(loc('opts'),mode==='floor'?floor+2:tour==='running'?-2:-1,parts.selectedIndex,floor===-2?-15:z-.35,(heights[floor+3]??300));
 g.uniform4f(loc('clipper'),+(i===0),+(i===1),+(i===2),limit);
 shadowPass();if(pt){render(-2);let d=new Uint8Array(4);g.readPixels(Math.floor(pt[0]*w/r.width),h-1-Math.floor(pt[1]*h/r.height),1,1,g.RGBA,g.UNSIGNED_BYTE,d);
 let [m,k,l]=Array.from(d,v=>v-1);selectedTag=m<0?-1:m+64*k+2048*l;let tip=$('hoverTip');tip.style.display=m<0?'none':'block';
@@ -302,7 +305,7 @@ c.onpointercancel=()=>{points.clear();pinch=drag=null};
 c.onpointerup=e=>{points.delete(e.pointerId);if(pinch){if(!points.size)pinch=null;drag=null;return}if(drag&&Math.hypot(e.offsetX-drag[0],e.offsetY-drag[1])<5)pt=[e.offsetX,e.offsetY,true];drag=null};
 c.onpointerleave=()=>{pt=null;selectedTag=-1;dirty=true;$('hoverTip').style.display='none'};
 c.onwheel=e=>{if(tour!=='done'&&!e.ctrlKey)return;if(tour!=='done')stopIntro();e.preventDefault();scale=Math.min(25,Math.max(.35,scale*Math.exp(-e.deltaY*.001)))};
-axis.onchange=()=>setMode('section');$('reset').addEventListener('click',()=>{a=.28;b=.46;x=y=0;parts.selectedIndex=axis.selectedIndex=0;textureSwitch.checked=true;spin=$('autospin').checked=false;dirty=true});
+axis.onchange=()=>setMode('section');$('reset').addEventListener('click',()=>{a=.28;b=.46;x=y=0;parts.selectedIndex=axis.selectedIndex=0;textureSwitch.checked=false;spin=$('autospin').checked=false;dirty=true});
 }
 const layout=document.querySelector('.model-layout'),side=layout.querySelector('aside');
 if(matchMedia('(pointer:coarse)').matches)document.querySelector('.viewbottom span').textContent='Drag to orbit · Pinch to zoom · Two fingers to pan';
@@ -333,10 +336,10 @@ function showFilm(){
  const watcher=new IntersectionObserver(([entry])=>{
   visible=entry.intersectionRatio>.18;
   if(!visible){if(!v.paused){resume=true;v.pause()}return}
-  if(resume||automatic&&(entry.intersectionRatio>=.62||entry.intersectionRect.height>innerHeight*.62||v.matches(':hover')))play()
+  if(resume)play();else if(automatic&&(entry.intersectionRatio>=.62||entry.intersectionRect.height>innerHeight*.62||v.matches(':hover')))schedule()
  },{threshold:[0,.18,.4,.62,.9]});
  watcher.observe(v);
- v.onpointerenter=()=>{if(automatic&&visible)play()};
+ function schedule(){setTimeout(()=>{if(visible&&automatic)play()},1400)}v.onpointerenter=schedule;
  let lastTap=-1000;
  v.onclick=()=>{let now=performance.now();clearTimeout(timer);if(now-lastTap<335){lastTap=-1000;replay()}else{lastTap=now;timer=setTimeout(toggle,340)}};
  v.ondblclick=e=>{e.preventDefault();clearTimeout(timer);replay()};
