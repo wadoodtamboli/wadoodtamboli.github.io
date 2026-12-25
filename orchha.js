@@ -34,9 +34,9 @@ vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*v.xy;
 gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(b)-v.z*sin(b)-bias)/270.,1.+perspectiveOn*(q.y*cos(b)-v.z*sin(b))/205.);}`);
 shader(g.FRAGMENT_SHADER,`
 uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
-in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;out vec4 frag;
+in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;uniform highp sampler2D footprint;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
-void main(){if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+void main(){mask=vec4(0.,0.,1.,1.);if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
 int filterId=int(opts.y);
 if(filterId==1&&k!=8&&k!=15&&k!=16)discard;
 if(filterId==2&&(k<4||k==10||k==11))discard;
@@ -47,7 +47,24 @@ if(passId==4){frag=vec4(1.);return;}
 vec4 base=colors[m];
 vec2 coords=vec2(uv.x,1.-uv.y);
 vec3 col=base.a>.5?texture(tex,vec3(coords,float(m))).rgb:base.rgb;
+// Outline the envelope only. Glazing and doors belong to the same silhouette.
+vec2 plan=(pos.xy-vec2(0.))*vec2(400.,400.)/65536.+.5;
+bool insidePlan=textureLod(footprint,plan,0.).r>.5;
+bool lawn=m==17||m==18;
+bool roof=(k==8||k==13&&m==42)&&pos.z>2.8;
+bool structure=k<=3||k==6||k==7||k==8||k==10||k==11||k==15||k==16||roof||(false);
+if(k==8&&(m==5||m==18))structure=false;
+bool building=insidePlan&&structure&&!lawn;
+if(passId==0)mask=vec4(float(building),float(building&&roof&&n.z>.86),float(k==4||k>=17||k==5),1.);
 vec3 clay=(m>=13&&m<=16)?vec3(.58,.62,.64):vec3(.945);
+if(lawn&&textured<1.){
+ // Two fixed model-space scales, with a fine stipple at overview scale.
+ vec2 q=pos.xy+pos.z*vec2(.31,.73);
+ vec2 stepXY=fwidth(q);
+ float fine=textureLod(tex,vec3(q/54.,63.),max(0.,log2(max(stepXY.x,stepXY.y)*3.))).r;
+ float broad=textureLod(tex,vec3(q/123.,63.),0.).g;
+ clay=vec3(.878+.205*(fine-.5)+.045*(broad-.5));
+}
 col=mix(clay,col,textured);
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
@@ -65,6 +82,21 @@ g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getPro
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
 for(let i=0;i<2;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,g.SHORT,false,12,i*6)}
 g.enable(g.DEPTH_TEST);g.disable(g.DITHER);g.bindTexture(g.TEXTURE_2D_ARRAY,g.createTexture());g.texStorage3D(g.TEXTURE_2D_ARRAY,9,g.RGBA8,256,256,64);
+// Projected upper-storey footprint, stored as runs of occupied texels.
+const occupancy=new Uint8Array(1024*1024);
+const spans=new DataView(Uint8Array.from(atob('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Vg4IAPgOCABwEQgArREIANERCAAwEggAVBIIAPkSCABwFQgArBUIANIVCAAwFggAUhYIAPkWCABwGQgAqxkIANMZCAAwGggAUBoIAPoaCABwHQgAqx0IANQdCAAwHggATR4IAPoeCABwIQgAqiEIANUhCAAwIggASyIIAPoiCABwJQgAqiUIANYlCAAwJggASSYIAPomCABwKQgAqSkIANcpCAAwKggARyoIAPoqCABwLQgAqS0IANgtCAAwLggARS4IAPouCADZMQgAMDIIAEAyCAD6MggA2jUIADA2CAA+NggA+jYIANo5CAAwOggAOToIAPo6CADaPQgA+j4IANpBCAD6QggA2kUIAPpGCADaSQgA+koIANpNCAD6TggA2lEIAPpSCADaVQgA+lYIANpZCAD6WggA2l0IAPpeCADaYQgA+mIIANplCAD6ZggA2mkIAPpqCADabQgA+m4IANpxCAD6cggA2nUIAPp2CADaeQgA+noIANp9CAD6fggA2oEIAPqCCADahQgA+oYIANqJCAD6iggA240IAPqOCADbkQgA+pIIANyVCAD6lggA3ZkIAPqaCADdnQgA+p4IAN6hCAD6oggA3qUIAPqmCADfqQgA+qoIAOCtCAD6rggA4bEIAPqyCADhtQgA+rYIAOK5CAD6uggA470IAPq+CADkwQgA+sIIAOXFCAD6xggA5skIAPrKCADnzQgA+s4IAOjRCAD60ggA6NUIAPrWCADp2QgA+toIAOvdCAD63ggA7OEIAPriCADt5QgA+uYIAO7pCAD66ggA8O0IAPruCADx8QgA+vIIAPL1CAD69ggA8/kIAPr6CAD1/QgA+v4IAPcBCQD6AgkA+QUJAPoGCQD7CQkA+goJAP0NCQD6DgkA/xEJAPsSCQABFgkA+xYJAAUaCQD7GgkABx4JAPseCQALIgkA+yIJABEmCQD7JgkAFSoJAPsqCQAVZwkAHGcJABVrCQAcawkAFG8JABxvCQAUcwkAHHMJABR3CQAcdwkAFHsJAB17CQAUfwkAHX8JABSDCQAdgwkAFIcJAB2HCQAUiwkAHYsJABSPCQAdjwkAFJMJAB2TCQAUlwkAHZcJABSbCQAdmwkAFJ8JAB2fCQA='),v=>v.charCodeAt(0)).buffer);
+for(let j=0;j<spans.byteLength;j+=8)occupancy.fill(255,spans.getUint32(j,true),spans.getUint32(j+4,true));
+g.activeTexture(g.TEXTURE4);g.bindTexture(g.TEXTURE_2D,g.createTexture());
+g.texImage2D(g.TEXTURE_2D,0,g.R8,1024,1024,0,g.RED,g.UNSIGNED_BYTE,occupancy);
+g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.NEAREST);
+g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.NEAREST);
+g.uniform1i(loc('footprint'),4);g.activeTexture(g.TEXTURE0);
+// Reserve the last, unused array layer for repeatable monochrome lawn grain.
+const grain=new Uint8Array(256*256*4);
+let seed=1947;
+for(let i=0;i<grain.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;grain[i]=seed>>>24}
+g.texSubImage3D(g.TEXTURE_2D_ARRAY,0,0,0,63,256,256,1,g.RGBA,g.UNSIGNED_BYTE,grain);
+g.generateMipmap(g.TEXTURE_2D_ARRAY);
 const aniso=g.getExtension('EXT_texture_filter_anisotropic');
 if(aniso)g.texParameterf(g.TEXTURE_2D_ARRAY,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,g.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
 let colors=materials.map(([name,rgb])=>[...(/glass|glaz/i.test(name)?[.43,.56,.61]:rgb.map(x=>Math.pow(x,.45))),0]);
@@ -183,7 +215,92 @@ terrainCount=tris.length/3-count;g.bindBuffer(g.ARRAY_BUFFER,capBuffer);g.buffer
 }
 g.uniform1i(loc('passId'),2);g.drawArrays(g.TRIANGLES,0,count);g.bindVertexArray(null)
 }
+// Store the visible architecture in a second attachment during the normal depth pass.
+// Resolve both attachments together so the pen follows antialiased silhouettes.
+const pen=g.createProgram(),screen=g.createVertexArray();
+function attachPen(type,source){
+ const sh=g.createShader(type);
+ g.shaderSource(sh,'#version 300 es\nprecision highp float;\n'+source);
+ g.compileShader(sh);if(!g.getShaderParameter(sh,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(sh));
+ g.attachShader(pen,sh);g.deleteShader(sh)
+}
+attachPen(g.VERTEX_SHADER,`
+out vec2 st;
+void main(){st=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);gl_Position=vec4(st*2.-1.,0.,1.);}`);
+attachPen(g.FRAGMENT_SHADER,`
+in vec2 st;out vec4 result;
+uniform sampler2D imageTex,edgeTex;
+uniform float widthPx,opacity;
+void main(){
+ vec4 color=texture(imageTex,st);
+ vec2 pixel=widthPx/vec2(textureSize(edgeTex,0));
+ vec3 center=texture(edgeTex,st).rgb;
+ vec2 edges=vec2(0.);
+ for(int j=0;j<4;j++){
+  vec2 dir=j==0?vec2(1,0):j==1?vec2(0,1):j==2?vec2(.707,.707):vec2(.707,-.707);
+  vec4 a=texture(edgeTex,st+dir*pixel),b=texture(edgeTex,st-dir*pixel);
+  vec2 stroke=abs(a.rg-b.rg);
+  
+  // Ignore gaps enclosed by the building rather than tracing every recess.
+  if(stroke.x>.15){
+   vec2 ray=dir*pixel*sign(b.r-a.r);
+   float closed=max(texture(edgeTex,st+ray*4.).r,texture(edgeTex,st+ray*8.).r);
+   stroke.x*=1.-smoothstep(.15,.9,closed);
+  }
+  edges=max(edges,stroke*(1.-max(a.b,b.b)));
+ }
+ float line=max(smoothstep(.16,.93,edges.x),.48*smoothstep(.32,1.,edges.y));
+ float ink=.87*opacity*line*(1.-center.b);
+ result=mix(color,vec4(.045,.043,.042,1.),ink);
+}`);
+g.linkProgram(pen);if(!g.getProgramParameter(pen,g.LINK_STATUS))throw Error(g.getProgramInfoLog(pen));
+const slot=name=>g.getUniformLocation(pen,name);
+g.useProgram(pen);g.uniform1i(slot('imageTex'),2);g.uniform1i(slot('edgeTex'),3);g.useProgram(p);
+let target=null;
+function paper(w,h){
+ if(target&&target.w===w&&target.h===h)return target;
+ if(target)target.release();
+ const ms=g.createFramebuffer(),single=g.createFramebuffer(),storage=[],layers=[];
+ const attachments=[g.COLOR_ATTACHMENT0,g.COLOR_ATTACHMENT1];
+ const release=()=>{for(const a of storage)g.deleteRenderbuffer(a);for(const t of layers)g.deleteTexture(t);g.deleteFramebuffer(ms);g.deleteFramebuffer(single)};
+ const samples=Math.min(4,g.getParameter(g.MAX_SAMPLES));
+ g.bindFramebuffer(g.FRAMEBUFFER,ms);
+ for(let i=0;i<3;i++){
+  const r=g.createRenderbuffer();storage.push(r);g.bindRenderbuffer(g.RENDERBUFFER,r);
+  g.renderbufferStorageMultisample(g.RENDERBUFFER,samples,i===2?g.DEPTH24_STENCIL8:g.RGBA8,w,h);
+  g.framebufferRenderbuffer(g.FRAMEBUFFER,i===2?g.DEPTH_STENCIL_ATTACHMENT:attachments[i],g.RENDERBUFFER,r)
+ }
+ g.drawBuffers(attachments);
+ let ok=g.checkFramebufferStatus(g.FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE;
+ g.bindFramebuffer(g.FRAMEBUFFER,single);
+ for(let i=0;i<2;i++){
+  const t=g.createTexture();layers.push(t);g.activeTexture(g.TEXTURE2+i);g.bindTexture(g.TEXTURE_2D,t);
+  g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,w,h);
+  for(const key of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER])g.texParameteri(g.TEXTURE_2D,key,g.LINEAR);
+  for(const key of [g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,key,g.CLAMP_TO_EDGE);
+  g.framebufferTexture2D(g.FRAMEBUFFER,attachments[i],g.TEXTURE_2D,t,0)
+ }
+ ok=ok&&g.checkFramebufferStatus(g.FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE;
+ g.bindFramebuffer(g.FRAMEBUFFER,null);g.activeTexture(g.TEXTURE0);
+ if(!ok){release();return target={w,h,release(){}}}
+ function resolve(amount){
+  g.bindFramebuffer(g.DRAW_FRAMEBUFFER,single);
+  for(let i=0;i<2;i++){
+   g.readBuffer(attachments[i]);g.drawBuffers(i?[g.NONE,attachments[i]]:[attachments[0]]);
+   g.blitFramebuffer(0,0,w,h,0,0,w,h,g.COLOR_BUFFER_BIT,g.NEAREST)
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER,null);g.disable(g.DEPTH_TEST);g.bindVertexArray(screen);g.useProgram(pen);
+  g.uniform1f(slot('widthPx'),Math.max(.86,Math.min(1.34,w/1100))*Math.min(1.5,devicePixelRatio));
+  g.uniform1f(slot('opacity'),amount);g.drawArrays(g.TRIANGLES,0,3);
+  g.bindVertexArray(null);g.useProgram(p);g.enable(g.DEPTH_TEST)
+ }
+ return target={w,h,ms,release,resolve}
+}
+
 function render(tag){
+const amount=1-(tour==='running'?finish:+textureSwitch.checked);
+const sheet=tag!==-2&&amount>0?paper(c.width,c.height):null;
+if(sheet?.ms)g.bindFramebuffer(g.FRAMEBUFFER,sheet.ms);
 g.uniform1i(loc('focusTag'),tag);g.uniform1f(loc('textured'),tour==='running'?finish:+textureSwitch.checked);
 g.uniform1f(loc('perspectiveOn'),+perspectiveSwitch.checked);
 g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT|g.STENCIL_BUFFER_BIT);
@@ -203,6 +320,7 @@ g.stencilFunc(g.NOTEQUAL,0,255);g.stencilOp(g.KEEP,g.KEEP,g.KEEP);
 draw(3);g.disable(g.STENCIL_TEST);
 if(terrainCount){g.bindVertexArray(capVAO);g.uniform1i(loc('passId'),2);g.drawArrays(g.TRIANGLES,count,terrainCount);g.bindVertexArray(null)}
 }
+sheet?.resolve?.(amount);
 }
 let ready=false,tour=matchMedia('(prefers-reduced-motion: reduce)').matches?'done':'waiting';
 let elapsed=0,prev=null,enteredAt=null,hovered=false,reveal=300,finish=1,orbitZoom=1;
