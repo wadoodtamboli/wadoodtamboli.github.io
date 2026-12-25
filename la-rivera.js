@@ -24,6 +24,11 @@ function entourage(placements,units,origin){
  for(const [x,y,z,degrees,pose,size,left,right,level] of placements){
   const yaw=degrees*Math.PI/180, C=cos(yaw),S=sin(yaw),tag=level*2048+31*64;
   function point([u,v,h]){
+   if(pose==='swim'){
+    const reach=h-.85;
+    h=-.07-u*.78+.13*Math.max(0,reach);
+    u=reach;
+   }
    const p=[x+size*(C*u-S*v),y+size*(S*u+C*v),z+size*h];
    return [...p.map((a,i)=>Math.round((a-origin[i])*units[i])),0,0,tag];
   }
@@ -49,14 +54,14 @@ function entourage(placements,units,origin){
     mesh.push(...A[i],...A[j],...B[j],...A[i],...B[j],...B[i],...point(a),...A[j],...A[i],...point(b),...B[i],...B[j]);
    }
   }
-  const sit=pose==='sit',step=pose==='stride'?.31:pose==='walk'?.235:.045;
-  const H=sit?.112:.94-step*.21,lean=sit?(degrees===90?.105:.045):step*.14,wide=.19+(size-1)*.13;
+  const sit=pose==='sit',step=pose==='run'?.34:pose==='stride'?.31:pose==='walk'?.235:.045;
+  const H=sit?.112:.94-step*.21,lean=pose==='run'?.155:sit?(degrees===90?.105:.045):step*.14,wide=.19+(size-1)*.13+.018*sin(7*x+y);
   loft([[0,0,H-.11,0],[0,0,H-.066,.121,.161],[0,0,H+.1,.113,.144],[lean,0,H+.38,.142,wide],[lean,0,H+.48,.102,wide],[lean,0,H+.52,.072,.09],[lean,0,H+.62,.06],[lean,0,H+.635,0]]);
   const face=lean+(pose==='phone'?.08:.027);
   loft([[face,0,H+.545,0],[face,0,H+.565,.074,.063],[face,0,H+.68,.11,.088],[face,0,H+.77,.095,.08],[face,0,H+.805,.061,.052],[face,0,H+.82,0]]);
   for(let side of [-1,1]){
-   const dz=(side<0?left:right)/size,py=.105*side,px=sit?.435:step*side;
-   const knee=[sit?.399:px*.52+.042,py,sit?.106:H*.519];
+   const dz=(side<0?left:right)/size+(pose==="run"&&side<0?.28:0),py=.105*side,px=sit?.435:step*side;
+   const knee=pose==="run"?[side>0?.292:.014,py,side>0?.57:.436]:[sit?.399:px*.52+.042,py,sit?.106:H*.519];
    limb([0,py*.83,H],knee,.092,.067);
    limb(knee.map((a,j)=>a+(j===2?.025:0)),[px,py,dz+.063],.068,.04);
    loft([[px+.05,py,dz,0],[px+.05,py,dz,.124,.052],[px+.05,py,dz+.045,.122,.053],[px,py,dz+.101,.053,.047],[px,py,dz+.11,0]]);
@@ -64,6 +69,12 @@ function entourage(placements,units,origin){
    if(sit){elbow=[.20,.207*side,H+.19];hand=[.36,.108*side,H+.056]}
    if(sit&&degrees!==90&&side===1){elbow=[.18,.24,H+.195];hand=[.14,.078,H+.535]}
    if(pose==='walk'&&Math.abs(x)%3===1&&side===-1){hand=[.235,-.166,H+.14]}
+   if(pose==='wave'&&side===1){elbow=[.05,.374,H+.54];hand=[.13,.41,H+.83]}
+   if(pose==='run'){elbow=[.11-.19*side,.214*side,H+.235];hand=[.32-.21*side,.178*side,H+.374]}
+   if(pose==='swim'){
+    const stroke=sin(x*2)*side;
+    elbow=[-.085,.34*side,H+.42+.24*stroke];hand=[.04,.39*side,H+.43+.51*stroke];
+   }
    if(pose==='photo'){elbow=[.22,.22*side,H+.39];hand=[.218,.065*side,H+.677]}
    if(pose==='phone'||(pose==='talk'&&side===1))hand=[.294,.06*side,H+.35];
    if(pose==='look'&&side===-1){elbow=[.21,-.23,H+.53];hand=[.147,-.048,H+.745]}
@@ -76,7 +87,7 @@ function entourage(placements,units,origin){
  return new Int16Array(mesh);
 }
 
-const figures=entourage([[-110, 65, 0.4492, 7, "walk", 1.05, 0.0, 0.0, 0], [-85, 72.43, 0.4492, 90, "sit", 1, -0.36, -0.36, 0], [-83.8, 72.53, 0.4492, 100, "sit", 1, -0.36, -0.36, 0], [-38, 72, 0.4492, 185, "stride", 0.98, 0.0, 0.0, 0], [12, 78, 0.4492, 90, "photo", 1.05, 0.0, 0.0, 0], [70, 76, 0.4492, 175, "walk", 0.98, 0.0, 0.0, 0], [-74, -11, 3.1, 115, "walk", 1.05, 0.0, 0.0, 3], [51, -18, 0.3, 0, "talk", 0.98, 0.0, 0.0, 2], [52.3, -18, 0.3, 177, "listen", 1.05, 0.0, 0.0, 2], [58, 62, 3.14, 100, "look", 0.98, 0.0, 0.0, 3]],[220, 220, 650],[0, 0, 0]);
+const figures=entourage([[-110, 65, 0.4492, 7, "walk", 1.05, 0.0, 0.0, 0], [-85, 72.43, 0.4492, 90, "sit", 1, -0.36, -0.36, 0], [-83.8, 72.53, 0.4492, 100, "sit", 1, -0.36, -0.36, 0], [-38, 72, 0.4492, 185, "stride", 0.98, 0.0, 0.0, 0], [12, 78, 0.4492, 90, "photo", 1.05, 0.0, 0.0, 0], [70, 76, 0.4492, 175, "walk", 0.98, 0.0, 0.0, 0], [-74, -11, 3.1, 115, "walk", 1.05, 0.0, 0.0, 3], [51, -18, 0.3, 0, "talk", 0.98, 0.0, 0.0, 2], [52.3, -18, 0.3, 177, "listen", 1.05, 0.0, 0.0, 2], [58, 62, 3.14, 100, "look", 0.98, 0.0, 0.0, 3], [42, 40.6, 39.0, 0, "talk", 1.019, 0.0, 0.0, 13], [43.3, 40.6, 39.0, 180, "listen", 0.955, 0.0, 0.0, 13], [46, 40.8, 39.0, 85, "look", 1.026, 0.0, 0.0, 13], [65, 40.6, 39.0, 180, "walk", 0.914, 0.0, 0.0, 13], [61, 40.65, 39.0, 80, "photo", 1.006, 0.0, 0.0, 13], [67, 40.6, 39.0, 80, "wave", 1.003, 0.0, 0.0, 13], [53, 51, 39.0, 270, "look", 0.993, 0.0, 0.0, 13], [44, 45, 39.0, 0, "swim", 0.998, 0, 0, 13], [55, 47, 39.0, 175, "swim", 1.028, 0, 0, 13], [62, 44, 39.0, 7, "swim", 1.018, 0, 0, 13], [50, 43, 39.0, 180, "swim", 0.939, 0, 0, 13], [-28.74, 78.23, 0.4492, 2, "photo", 0.903, 0.0, 0.0, 0], [75.91, 69.13, 3.1, 7, "walk", 1.038, 0.0, 0.0, 3], [85.37, 61.29, 3.1, 2, "stride", 1.032, 0.0, 0.0, 3], [64.85, -19.56, 0.3, 177, "look", 0.949, 0.0, 0.0, 2], [87.51, 68.52, 1.0, 169, "walk", 0.934, 0.0, 0.0, 2], [-75.91, -0.84, 3.1, 16, "look", 0.94, 0.0, 0.0, 3], [68.61, -23.42, 0.3, 191, "phone", 0.963, 0.0, 0.0, 2], [62.93, 61.55, 3.1, 180, "walk", 0.977, 0.0, 0.0, 3], [-48.13, 71.75, 0.4492, -2, "phone", 1.031, 0.0, 0.0, 0], [19.29, 62.31, 3.1, 180, "look", 1.04, 0.0, 0.0, 3], [33.27, -23.4, 0.3, 9, "talk", 1.05, 0.0, 0.0, 2], [34.59, -23.19, 0.3, 189, "listen", 1.047, 0.0, 0.0, 2], [-35.67, 67.92, 0.4492, 197, "look", 0.967, 0.0, 0.0, 0], [41.12, -19.72, 0.3, -10, "phone", 0.993, 0.0, 0.0, 2], [65.53, 67.33, 3.1, -4, "talk", 1.044, 0.0, 0.0, 3], [66.87, 67.24, 3.1, 176, "listen", 1.066, 0.0, 0.0, 3], [73.49, -17.95, 0.3, 171, "walk", 0.915, 0.0, 0.0, 2], [54.47, 57.65, 3.14, 169, "walk", 0.903, 0.0, 0.0, 3], [56.79, 78.35, 0.4492, 3, "walk", 0.915, 0.0, 0.0, 0], [62.49, -22.73, 0.3, 169, "talk", 1.018, 0.0, 0.0, 2], [61.17, -22.47, 0.3, 349, "listen", 1.068, 0.0, 0.0, 2], [54.81, 68.77, 3.1, -12, "walk", 0.955, 0.0, 0.0, 3], [44.54, -17.98, 0.3, -12, "run", 1.07, 0.0, 0.0, 2]],[220, 220, 650],[0, 0, 0]);
 const merged=new Int16Array(buf.byteLength/2+figures.length);
  merged.set(new Int16Array(buf));merged.set(figures,buf.byteLength/2);buf=merged.buffer;
 }
@@ -457,7 +468,7 @@ void main(){
  vec4 color=texture(imageTex,st);
  vec2 pixel=widthPx/vec2(textureSize(edgeTex,0));
  if(opacity<1.&&color.a>.99)color.rgb*=mix(contact(st,pixel),1.,opacity);
- if(opacity<=0.){result=color;return;}
+ if(opacity<=1.){result=color;return;}
  vec3 center=texture(edgeTex,st).rgb;
  // Measure coverage across the actual MSAA boundary. Reject narrow
  // recesses and interior holes with samples along the outward normal.
