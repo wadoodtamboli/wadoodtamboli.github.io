@@ -9,6 +9,70 @@ const c=$('scene'),g=c.getContext('webgl2',{stencil:true,antialias:true,preserve
 async function init(){
 
 let buf=await new Response(new Blob([Uint8Array.fromBase64?Uint8Array.fromBase64(raw):(()=>{const str=atob(raw),bytes=new Uint8Array(str.length);for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);return bytes})()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const showPeople = new URLSearchParams(location.search).get('people')!=='off';
+if(showPeople){
+// Optional scale figures. Placement includes independently surveyed foot levels.
+function entourage(placements,units,origin){
+ const mesh=[],cos=Math.cos,sin=Math.sin;
+ for(const [x,y,z,degrees,pose,size,left,right,level] of placements){
+  const yaw=degrees*Math.PI/180, C=cos(yaw),S=sin(yaw),tag=level*2048+31*64;
+  function point([u,v,h]){
+   const p=[x+size*(C*u-S*v),y+size*(S*u+C*v),z+size*h];
+   return [...p.map((a,i)=>Math.round((a-origin[i])*units[i])),0,0,tag];
+  }
+  function loft(rings){
+   let prev;
+   for(const [u,v,h,r,w=r] of rings){
+    const row=Array.from({length:8},(_,i)=>point([u+r*cos(i*Math.PI/4),v+w*sin(i*Math.PI/4),h]));
+    if(prev)for(let i=0;i<8;i++){
+     const j=(i+1)%8;
+     mesh.push(...prev[i],...prev[j],...row[j],...prev[i],...row[j],...row[i]);
+    }
+    prev=row;
+   }
+  }
+  function limb(a,b,r,w){
+   let d=b.map((v,i)=>v-a[i]),L=Math.hypot(...d);
+   d=d.map(v=>v/L);
+   let t=Math.hypot(d[0],d[1]),u=t?[-d[1]/t,d[0]/t,0]:[1,0,0],v=[-d[2]*u[1],d[2]*u[0],t];
+   const ring=(p,s)=>Array.from({length:8},(_,i)=>point(p.map((h,j)=>h+s*(u[j]*cos(i*Math.PI/4)+v[j]*sin(i*Math.PI/4)))));
+   let A=ring(a,r),B=ring(b,w);
+   for(let i=0;i<8;i++){
+    let j=(i+1)%8;
+    mesh.push(...A[i],...A[j],...B[j],...A[i],...B[j],...B[i],...point(a),...A[j],...A[i],...point(b),...B[i],...B[j]);
+   }
+  }
+  const sit=pose==='sit',step=pose==='stride'?.31:pose==='walk'?.235:.045;
+  const H=sit?.112:.94-step*.21,lean=sit?(degrees===90?.105:.045):step*.14,wide=.19+(size-1)*.13;
+  loft([[0,0,H-.11,0],[0,0,H-.066,.121,.161],[0,0,H+.1,.113,.144],[lean,0,H+.38,.142,wide],[lean,0,H+.48,.102,wide],[lean,0,H+.52,.072,.09],[lean,0,H+.62,.06],[lean,0,H+.635,0]]);
+  const face=lean+(pose==='phone'?.08:.027);
+  loft([[face,0,H+.545,0],[face,0,H+.565,.074,.063],[face,0,H+.68,.11,.088],[face,0,H+.77,.095,.08],[face,0,H+.805,.061,.052],[face,0,H+.82,0]]);
+  for(let side of [-1,1]){
+   const dz=(side<0?left:right)/size,py=.105*side,px=sit?.435:step*side;
+   const knee=[sit?.399:px*.52+.042,py,sit?.106:H*.519];
+   limb([0,py*.83,H],knee,.092,.067);
+   limb(knee.map((a,j)=>a+(j===2?.025:0)),[px,py,dz+.063],.068,.04);
+   loft([[px+.05,py,dz,0],[px+.05,py,dz,.124,.052],[px+.05,py,dz+.045,.122,.053],[px,py,dz+.101,.053,.047],[px,py,dz+.11,0]]);
+   let elbow=[lean-step*side*.45,.218*side,H+.177],hand=[lean+.082-step*side,.21*side,H-.064];
+   if(sit){elbow=[.20,.207*side,H+.19];hand=[.36,.108*side,H+.056]}
+   if(sit&&degrees!==90&&side===1){elbow=[.18,.24,H+.195];hand=[.14,.078,H+.535]}
+   if(pose==='walk'&&Math.abs(x)%3===1&&side===-1){hand=[.235,-.166,H+.14]}
+   if(pose==='photo'){elbow=[.22,.22*side,H+.39];hand=[.218,.065*side,H+.677]}
+   if(pose==='phone'||(pose==='talk'&&side===1))hand=[.294,.06*side,H+.35];
+   if(pose==='look'&&side===-1){elbow=[.21,-.23,H+.53];hand=[.147,-.048,H+.745]}
+   limb([lean,wide*.9*side,H+.425],elbow,.067,.05);
+   limb(elbow,hand,.052,.034);
+   loft([-.068,0,.063].map(h=>[hand[0],hand[1],hand[2]+h,h?.018:.046]));
+  }
+  if(pose==='photo')limb([.221,-.08,H+.68],[.221,.08,H+.68],.045,.045);
+ }
+ return new Int16Array(mesh);
+}
+
+const figures=entourage([[44, 10, 1.4807, -90, "stride", 0.96, -0.0061, 0.006, 0], [44, 8, 1.4915, -80, "walk", 1.03, -0.0077, 0.0077, 0], [48, 0, 1.822, 180, "photo", 0.96, -0.0008, 0.0008, 0], [42, -11, 1.636, 90, "walk", 1.03, 0.0076, -0.0075, 0], [16, -13, 0.4028, 5, "phone", 0.96, -0.0011, 0.0009, 0]],[400, 400, 1000],[0, 0, 0]);
+const merged=new Int16Array(buf.byteLength/2+figures.length);
+ merged.set(new Int16Array(buf));merged.set(figures,buf.byteLength/2);buf=merged.buffer;
+}
 let p=g.createProgram();
 function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
 shader(g.VERTEX_SHADER,`
@@ -35,7 +99,7 @@ gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(
 shader(g.FRAGMENT_SHADER,`
 uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
 in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
-uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
+uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform bool hideFigures;uniform int focusTag,passId;uniform float textured;
 
 uniform vec4 cam;
 uniform float seconds;
@@ -54,7 +118,7 @@ if(filterId==2&&(k<4||k==10||k==11))discard;
 if(filterId==3&&k<17)discard;if(filterId==4&&(k==13&&(m==3||m==5||m==18||m==26)))discard;
 if(opts.x>=0.&&(passId==1?float(l)>=opts.x:float(l)!=opts.x||pos.z>opts.w))discard;
 if(dot(pos,clipper.xyz)>clipper.w)discard;
-if(passId==4){frag=vec4(1.);return;}
+if(tag==354&&hideFigures)discard;if(passId==4){frag=vec4(1.);return;}
 vec4 base=colors[m];
 vec2 coords=vec2(uv.x,1.-uv.y);
 vec3 col=base.a>.5?texture(tex,vec3(coords,float(m)),-.55).rgb:base.rgb;
@@ -147,6 +211,11 @@ if(textured>.001){
  n=normalize(mix(normal0,n,textured));
 }
 col=mix(clay,col,textured);
+ if(k==31||tag==354){
+ if(focusTag==-2)discard;
+ col=mix(vec3(125.,19.,42.)/255.,vec3(.995),textured);
+ shine=0.;selfLight=0.;
+ }
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
 
@@ -167,7 +236,7 @@ float light=mix(.59+.10*n.z+.47*direct*visibility,.51+.13*n.z+.52*direct*visibil
 light=mix(light,1.,selfLight*textured);
 col+=vec3(1.,.97,.91)*textured*shine*visibility*pow(max(dot(reflect(-sunlight,n),eye),0.),gloss);
 frag=vec4(mix(col*light,vec3(.75,.1,.22),tag==focusTag&&clipper.w>250.?.52:0.),1.);}`);
-g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));g.useProgram(p);
+g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));g.useProgram(p);g.uniform1i(g.getUniformLocation(p,'hideFigures'),showPeople?0:1);
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
 for(let i=0;i<2;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,g.SHORT,false,12,i*6)}
 g.enable(g.DEPTH_TEST);g.disable(g.DITHER);g.bindTexture(g.TEXTURE_2D_ARRAY,g.createTexture());g.texStorage3D(g.TEXTURE_2D_ARRAY,9,g.RGBA8,256,256,64);

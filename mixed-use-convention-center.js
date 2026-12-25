@@ -9,6 +9,70 @@ const c=$('scene'),g=c.getContext('webgl2',{stencil:true,antialias:true,preserve
 async function init(){
 
 let buf=await new Response(new Blob([Uint8Array.fromBase64?Uint8Array.fromBase64(raw):(()=>{const str=atob(raw),bytes=new Uint8Array(str.length);for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);return bytes})()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const showPeople = new URLSearchParams(location.search).get('people')!=='off';
+if(showPeople){
+// Optional scale figures. Placement includes independently surveyed foot levels.
+function entourage(placements,units,origin){
+ const mesh=[],cos=Math.cos,sin=Math.sin;
+ for(const [x,y,z,degrees,pose,size,left,right,level] of placements){
+  const yaw=degrees*Math.PI/180, C=cos(yaw),S=sin(yaw),tag=level*2048+31*64;
+  function point([u,v,h]){
+   const p=[x+size*(C*u-S*v),y+size*(S*u+C*v),z+size*h];
+   return [...p.map((a,i)=>Math.round((a-origin[i])*units[i])),0,0,tag];
+  }
+  function loft(rings){
+   let prev;
+   for(const [u,v,h,r,w=r] of rings){
+    const row=Array.from({length:8},(_,i)=>point([u+r*cos(i*Math.PI/4),v+w*sin(i*Math.PI/4),h]));
+    if(prev)for(let i=0;i<8;i++){
+     const j=(i+1)%8;
+     mesh.push(...prev[i],...prev[j],...row[j],...prev[i],...row[j],...row[i]);
+    }
+    prev=row;
+   }
+  }
+  function limb(a,b,r,w){
+   let d=b.map((v,i)=>v-a[i]),L=Math.hypot(...d);
+   d=d.map(v=>v/L);
+   let t=Math.hypot(d[0],d[1]),u=t?[-d[1]/t,d[0]/t,0]:[1,0,0],v=[-d[2]*u[1],d[2]*u[0],t];
+   const ring=(p,s)=>Array.from({length:8},(_,i)=>point(p.map((h,j)=>h+s*(u[j]*cos(i*Math.PI/4)+v[j]*sin(i*Math.PI/4)))));
+   let A=ring(a,r),B=ring(b,w);
+   for(let i=0;i<8;i++){
+    let j=(i+1)%8;
+    mesh.push(...A[i],...A[j],...B[j],...A[i],...B[j],...B[i],...point(a),...A[j],...A[i],...point(b),...B[i],...B[j]);
+   }
+  }
+  const sit=pose==='sit',step=pose==='stride'?.31:pose==='walk'?.235:.045;
+  const H=sit?.112:.94-step*.21,lean=sit?(degrees===90?.105:.045):step*.14,wide=.19+(size-1)*.13;
+  loft([[0,0,H-.11,0],[0,0,H-.066,.121,.161],[0,0,H+.1,.113,.144],[lean,0,H+.38,.142,wide],[lean,0,H+.48,.102,wide],[lean,0,H+.52,.072,.09],[lean,0,H+.62,.06],[lean,0,H+.635,0]]);
+  const face=lean+(pose==='phone'?.08:.027);
+  loft([[face,0,H+.545,0],[face,0,H+.565,.074,.063],[face,0,H+.68,.11,.088],[face,0,H+.77,.095,.08],[face,0,H+.805,.061,.052],[face,0,H+.82,0]]);
+  for(let side of [-1,1]){
+   const dz=(side<0?left:right)/size,py=.105*side,px=sit?.435:step*side;
+   const knee=[sit?.399:px*.52+.042,py,sit?.106:H*.519];
+   limb([0,py*.83,H],knee,.092,.067);
+   limb(knee.map((a,j)=>a+(j===2?.025:0)),[px,py,dz+.063],.068,.04);
+   loft([[px+.05,py,dz,0],[px+.05,py,dz,.124,.052],[px+.05,py,dz+.045,.122,.053],[px,py,dz+.101,.053,.047],[px,py,dz+.11,0]]);
+   let elbow=[lean-step*side*.45,.218*side,H+.177],hand=[lean+.082-step*side,.21*side,H-.064];
+   if(sit){elbow=[.20,.207*side,H+.19];hand=[.36,.108*side,H+.056]}
+   if(sit&&degrees!==90&&side===1){elbow=[.18,.24,H+.195];hand=[.14,.078,H+.535]}
+   if(pose==='walk'&&Math.abs(x)%3===1&&side===-1){hand=[.235,-.166,H+.14]}
+   if(pose==='photo'){elbow=[.22,.22*side,H+.39];hand=[.218,.065*side,H+.677]}
+   if(pose==='phone'||(pose==='talk'&&side===1))hand=[.294,.06*side,H+.35];
+   if(pose==='look'&&side===-1){elbow=[.21,-.23,H+.53];hand=[.147,-.048,H+.745]}
+   limb([lean,wide*.9*side,H+.425],elbow,.067,.05);
+   limb(elbow,hand,.052,.034);
+   loft([-.068,0,.063].map(h=>[hand[0],hand[1],hand[2]+h,h?.018:.046]));
+  }
+  if(pose==='photo')limb([.221,-.08,H+.68],[.221,.08,H+.68],.045,.045);
+ }
+ return new Int16Array(mesh);
+}
+
+const figures=entourage([[-90, -33, 0.0, 10, "walk", 0.99, 0.0, 0.0, 2], [-48, -33, 0.1486, -85, "stride", 1.06, 0.0, 0.0, 2], [31, -33, 0.0, 180, "walk", 0.99, 0.0, 0.0, 2], [43, -29, 0.4571, 160, "photo", 1.06, 0.0, 0.0, 2], [64, -33, 0.0, 85, "walk", 0.99, 0.0, 0.0, 0], [83, -33, 0.1486, 180, "stride", 1.06, 0.0, 0.0, 2], [-121, 2, 0.1486, 83, "walk", 0.99, 0.0, 0.0, 2], [91, 3, 0.1486, -88, "phone", 1.06, 0.0, 0.0, 2], [-32, 38, 0.1486, 5, "walk", 0.99, 0.0, 0.0, 2]],[160, 160, 350],[0, 0, 0]);
+const merged=new Int16Array(buf.byteLength/2+figures.length);
+ merged.set(new Int16Array(buf));merged.set(figures,buf.byteLength/2);buf=merged.buffer;
+}
 let p=g.createProgram();
 function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
 shader(g.VERTEX_SHADER,`
@@ -169,6 +233,11 @@ if(m==6||k==0||k==13){
  n=normalize(mix(normal0,n,textured));
 }
 col=mix(clay,col,textured);
+ if(k==31){
+ if(focusTag==-2)discard;
+ col=mix(vec3(125.,19.,42.)/255.,vec3(.995),textured);
+ shine=0.;selfLight=0.;
+ }
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
 

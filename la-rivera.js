@@ -16,12 +16,81 @@ const corners=[[-1785,-98],[-1785,6922],[7165,6922],[7165,-98]];
 [0,1,2,0,2,3].forEach((corner,i)=>closed.set([-29260,...corners[corner],0,0,867],6*i));
 closed.set(new Int16Array(buf),36);buf=closed.buffer;
 const sealedOffsets=storeyOffsets.map((v,i)=>i?v+6:v);
+const showPeople = new URLSearchParams(location.search).get('people')!=='off';
+if(showPeople){
+// Optional scale figures. Placement includes independently surveyed foot levels.
+function entourage(placements,units,origin){
+ const mesh=[],cos=Math.cos,sin=Math.sin;
+ for(const [x,y,z,degrees,pose,size,left,right,level] of placements){
+  const yaw=degrees*Math.PI/180, C=cos(yaw),S=sin(yaw),tag=level*2048+31*64;
+  function point([u,v,h]){
+   const p=[x+size*(C*u-S*v),y+size*(S*u+C*v),z+size*h];
+   return [...p.map((a,i)=>Math.round((a-origin[i])*units[i])),0,0,tag];
+  }
+  function loft(rings){
+   let prev;
+   for(const [u,v,h,r,w=r] of rings){
+    const row=Array.from({length:8},(_,i)=>point([u+r*cos(i*Math.PI/4),v+w*sin(i*Math.PI/4),h]));
+    if(prev)for(let i=0;i<8;i++){
+     const j=(i+1)%8;
+     mesh.push(...prev[i],...prev[j],...row[j],...prev[i],...row[j],...row[i]);
+    }
+    prev=row;
+   }
+  }
+  function limb(a,b,r,w){
+   let d=b.map((v,i)=>v-a[i]),L=Math.hypot(...d);
+   d=d.map(v=>v/L);
+   let t=Math.hypot(d[0],d[1]),u=t?[-d[1]/t,d[0]/t,0]:[1,0,0],v=[-d[2]*u[1],d[2]*u[0],t];
+   const ring=(p,s)=>Array.from({length:8},(_,i)=>point(p.map((h,j)=>h+s*(u[j]*cos(i*Math.PI/4)+v[j]*sin(i*Math.PI/4)))));
+   let A=ring(a,r),B=ring(b,w);
+   for(let i=0;i<8;i++){
+    let j=(i+1)%8;
+    mesh.push(...A[i],...A[j],...B[j],...A[i],...B[j],...B[i],...point(a),...A[j],...A[i],...point(b),...B[i],...B[j]);
+   }
+  }
+  const sit=pose==='sit',step=pose==='stride'?.31:pose==='walk'?.235:.045;
+  const H=sit?.112:.94-step*.21,lean=sit?(degrees===90?.105:.045):step*.14,wide=.19+(size-1)*.13;
+  loft([[0,0,H-.11,0],[0,0,H-.066,.121,.161],[0,0,H+.1,.113,.144],[lean,0,H+.38,.142,wide],[lean,0,H+.48,.102,wide],[lean,0,H+.52,.072,.09],[lean,0,H+.62,.06],[lean,0,H+.635,0]]);
+  const face=lean+(pose==='phone'?.08:.027);
+  loft([[face,0,H+.545,0],[face,0,H+.565,.074,.063],[face,0,H+.68,.11,.088],[face,0,H+.77,.095,.08],[face,0,H+.805,.061,.052],[face,0,H+.82,0]]);
+  for(let side of [-1,1]){
+   const dz=(side<0?left:right)/size,py=.105*side,px=sit?.435:step*side;
+   const knee=[sit?.399:px*.52+.042,py,sit?.106:H*.519];
+   limb([0,py*.83,H],knee,.092,.067);
+   limb(knee.map((a,j)=>a+(j===2?.025:0)),[px,py,dz+.063],.068,.04);
+   loft([[px+.05,py,dz,0],[px+.05,py,dz,.124,.052],[px+.05,py,dz+.045,.122,.053],[px,py,dz+.101,.053,.047],[px,py,dz+.11,0]]);
+   let elbow=[lean-step*side*.45,.218*side,H+.177],hand=[lean+.082-step*side,.21*side,H-.064];
+   if(sit){elbow=[.20,.207*side,H+.19];hand=[.36,.108*side,H+.056]}
+   if(sit&&degrees!==90&&side===1){elbow=[.18,.24,H+.195];hand=[.14,.078,H+.535]}
+   if(pose==='walk'&&Math.abs(x)%3===1&&side===-1){hand=[.235,-.166,H+.14]}
+   if(pose==='photo'){elbow=[.22,.22*side,H+.39];hand=[.218,.065*side,H+.677]}
+   if(pose==='phone'||(pose==='talk'&&side===1))hand=[.294,.06*side,H+.35];
+   if(pose==='look'&&side===-1){elbow=[.21,-.23,H+.53];hand=[.147,-.048,H+.745]}
+   limb([lean,wide*.9*side,H+.425],elbow,.067,.05);
+   limb(elbow,hand,.052,.034);
+   loft([-.068,0,.063].map(h=>[hand[0],hand[1],hand[2]+h,h?.018:.046]));
+  }
+  if(pose==='photo')limb([.221,-.08,H+.68],[.221,.08,H+.68],.045,.045);
+ }
+ return new Int16Array(mesh);
+}
+
+const figures=entourage([[-110, 65, 0.4492, 7, "walk", 1.05, 0.0, 0.0, 0], [-85, 72.43, 0.4492, 90, "sit", 1, -0.36, -0.36, 0], [-83.8, 72.53, 0.4492, 100, "sit", 1, -0.36, -0.36, 0], [-38, 72, 0.4492, 185, "stride", 0.98, 0.0, 0.0, 0], [12, 78, 0.4492, 90, "photo", 1.05, 0.0, 0.0, 0], [70, 76, 0.4492, 175, "walk", 0.98, 0.0, 0.0, 0], [-74, -11, 3.1, 115, "walk", 1.05, 0.0, 0.0, 3], [51, -18, 0.3, 0, "talk", 0.98, 0.0, 0.0, 2], [52.3, -18, 0.3, 177, "listen", 1.05, 0.0, 0.0, 2], [58, 62, 3.14, 100, "look", 0.98, 0.0, 0.0, 3]],[220, 220, 650],[0, 0, 0]);
+const merged=new Int16Array(buf.byteLength/2+figures.length);
+ merged.set(new Int16Array(buf));merged.set(figures,buf.byteLength/2);buf=merged.buffer;
+}
 let p=g.createProgram();
 function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
 shader(g.VERTEX_SHADER,`
 layout(location=0) in vec3 xyz;layout(location=1) in vec3 extra;
-uniform mat3 sunBasis;out vec3 solar;uniform vec4 cam,pan,clipper,opts;uniform int passId;uniform float perspectiveOn;out vec3 pos;out vec2 uv;flat out int tag;
-void main(){tag=int(extra.z)&65535;uv=extra.xy/170.;pos=xyz/vec3(220.,220.,650.);
+uniform mat3 sunBasis;out vec3 solar;uniform vec4 cam,pan,clipper,opts;uniform int passId;uniform float perspectiveOn;out vec3 pos;out vec2 uv;out vec3 skin;flat out int tag;
+void main(){tag=int(extra.z)&65535;uv=extra.xy/170.;
+ // Octahedral vertex normals occupy unused UVs on the organic screen.
+ vec2 o=extra.xy/30000.;
+ skin=vec3(o,1.-abs(o.x)-abs(o.y));
+ if(skin.z<0.) skin.xy=(1.-abs(o.yx))*mix(vec2(-1.),vec2(1.),step(vec2(0.),o));
+ skin=normalize(skin);pos=xyz/vec3(220.,220.,650.);
 if(passId==2||passId==5){pos=xyz;tag=7<<11;}
 if(passId==3){
 vec2 pts[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
@@ -41,7 +110,7 @@ vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*v.xy;
 gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(b)-v.z*sin(b)-bias)/460.,1.+perspectiveOn*(q.y*cos(b)-v.z*sin(b))/520.);}`);
 shader(g.FRAGMENT_SHADER,`
 uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
-in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
+in vec3 solar;in vec3 pos;in vec2 uv;in vec3 skin;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
 
 uniform vec4 cam;
@@ -81,7 +150,15 @@ vec2 coords=vec2(uv.x,1.-uv.y);
 vec3 col=base.a>.5?texture(tex,vec3(coords,float(m)),-.55).rgb:base.rgb;
 if(m==53)col=mix(vec3(.35,.56,.66),col,.35);
 if(m==50)col=vec3(.94,.93,.89);
-if(m==37)col=vec3(.39,.53,.49);
+if(m==37){
+  vec3 f=normalize(skin);
+  n=dot(n,f)<0.?-f:f;
+  col=vec3(125.,19.,42.)/255.;
+ }
+ if(m==4&&abs(n.z)<.7){
+  vec2 side=vec2(abs(n.x)>abs(n.y)?pos.y:pos.x,pos.z);
+  col=texture(tex,vec3(side/4.,4.)).rgb;
+ }
 // Outline the envelope only. Glazing and doors belong to the same silhouette.
 bool lawn=m==17;
 // Evaluate visible architectural surfaces directly. Fade out plinths
@@ -156,7 +233,7 @@ if(textured>.001){
   selfLight=.46;
  }else{
   n=normalize(n+relief*(tangent*slope.x+bitangent*slope.y));
-  if((m==20||m==21||m==22||m==23||m==24||m==25||m==26||m==37)){shine=.32;gloss=38.;col=mix(col,environment(reflect(-eye,n)),.25);}
+  if((m==20||m==21||m==22||m==23||m==24||m==25||m==26)){shine=.32;gloss=38.;col=mix(col,environment(reflect(-eye,n)),.25);}
  }
 
  // Resolve physical tile joints independently of the source bitmap.
@@ -168,9 +245,14 @@ if(textured>.001){
   col*=1.+.042*closeUp*(seedTile-.5)-.31*grout;
   shine*=1.-grout;
  }
- n=normalize(mix(normal0,n,textured));
+ if(m==37){shine=.10;gloss=18.;}n=normalize(mix(normal0,n,textured));
 }
 col=mix(clay,col,textured);
+ if(k==31){
+ if(focusTag==-2)discard;
+ col=mix(vec3(125.,19.,42.)/255.,vec3(.995),textured);
+ shine=0.;selfLight=0.;
+ }
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
 
@@ -245,6 +327,7 @@ function drawRange(pass){
   let n=storeyMin.length;
   while(n>0&&storeyMin[n-1]>limit)n--;
   g.drawArrays(g.TRIANGLES,0,sealedOffsets[n]);
+ if(showPeople)g.drawArrays(g.TRIANGLES,sealedOffsets.at(-1),buf.byteLength/12-sealedOffsets.at(-1));
  }else g.drawArrays(g.TRIANGLES,0,buf.byteLength/12);
 }
 function shadowPass(){
