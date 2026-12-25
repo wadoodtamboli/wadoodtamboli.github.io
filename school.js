@@ -34,9 +34,9 @@ vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*v.xy;
 gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(b)-v.z*sin(b)-bias)/270.,1.+perspectiveOn*(q.y*cos(b)-v.z*sin(b))/205.);}`);
 shader(g.FRAGMENT_SHADER,`
 uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
-in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;out vec4 frag;
+in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
-void main(){if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+void main(){mask=vec4(0.,0.,1.,1.);if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
 int filterId=int(opts.y);
 if(filterId==1&&k!=8&&k!=15&&k!=16)discard;
 if(filterId==2&&(k<4||k==10||k==11))discard;
@@ -47,7 +47,20 @@ if(passId==4){frag=vec4(1.);return;}
 vec4 base=colors[m];
 vec2 coords=vec2(uv.x,1.-uv.y);
 vec3 col=base.a>.5?texture(tex,vec3(coords,float(m))).rgb:base.rgb;
+// Visibility mask excludes site works, street furniture and vegetation.
+bool building=(k==0&&pos.x> -29.&&pos.y> -39.&&pos.y<31.)||(k>=1&&k<=3)||k==6||k==7||
+ (k==8&&(m==2||m==28||m==30))||k==10||(k==13&&(m==1||m==2)&&l>0)||k==15||k==16;
+if(pos.z< .5&&pos.x>24.&&pos.x<44.&&pos.y< -17.)building=false;
+if(passId==0)mask=vec4(float(building),float(building&&n.z>.72),float(k==4||k==18),gl_FragCoord.z);
 vec3 clay=(m==9||m==10||m==35)?vec3(.58,.62,.64):vec3(.945);
+if(m==11&&textured<1.){
+ // Two fixed model-space scales, with a fine stipple at overview scale.
+ vec2 q=pos.xy+pos.z*vec2(.31,.73);
+ vec2 stepXY=fwidth(q);
+ float fine=textureLod(tex,vec3(q/54.,63.),max(0.,log2(max(stepXY.x,stepXY.y)*3.))).r;
+ float broad=textureLod(tex,vec3(q/123.,63.),0.).g;
+ clay=vec3(.795+.34*(fine-.5)+.09*(broad-.5));
+}
 col=mix(clay,col,textured);
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
@@ -65,6 +78,12 @@ g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getPro
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
 for(let i=0;i<2;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,g.SHORT,false,12,i*6)}
 g.enable(g.DEPTH_TEST);g.disable(g.DITHER);g.bindTexture(g.TEXTURE_2D_ARRAY,g.createTexture());g.texStorage3D(g.TEXTURE_2D_ARRAY,9,g.RGBA8,256,256,64);
+// Reserve the last, unused array layer for repeatable monochrome lawn grain.
+const grain=new Uint8Array(256*256*4);
+let seed=1947;
+for(let i=0;i<grain.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;grain[i]=seed>>>24}
+g.texSubImage3D(g.TEXTURE_2D_ARRAY,0,0,0,63,256,256,1,g.RGBA,g.UNSIGNED_BYTE,grain);
+g.generateMipmap(g.TEXTURE_2D_ARRAY);
 const aniso=g.getExtension('EXT_texture_filter_anisotropic');
 if(aniso)g.texParameterf(g.TEXTURE_2D_ARRAY,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,g.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
 let colors=materials.map(([name,rgb])=>[...(/glass|glaz/i.test(name)?[.43,.56,.61]:rgb.map(x=>Math.pow(x,.45))),0]);
@@ -183,7 +202,86 @@ terrainCount=tris.length/3-count;g.bindBuffer(g.ARRAY_BUFFER,capBuffer);g.buffer
 }
 g.uniform1i(loc('passId'),2);g.drawArrays(g.TRIANGLES,0,count);g.bindVertexArray(null)
 }
+// Store the visible architecture in a second attachment during the normal depth pass.
+// Resolve both attachments together so the pen follows antialiased silhouettes.
+const pen=g.createProgram(),screen=g.createVertexArray();
+function attachPen(type,source){
+ const sh=g.createShader(type);
+ g.shaderSource(sh,'#version 300 es\nprecision highp float;\n'+source);
+ g.compileShader(sh);if(!g.getShaderParameter(sh,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(sh));
+ g.attachShader(pen,sh);g.deleteShader(sh)
+}
+attachPen(g.VERTEX_SHADER,`
+out vec2 st;
+void main(){st=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);gl_Position=vec4(st*2.-1.,0.,1.);}`);
+attachPen(g.FRAGMENT_SHADER,`
+in vec2 st;out vec4 result;
+uniform sampler2D imageTex,edgeTex;
+uniform float widthPx,opacity;
+void main(){
+ vec4 color=texture(imageTex,st);
+ vec2 pixel=widthPx/vec2(textureSize(edgeTex,0));
+ vec3 center=texture(edgeTex,st).rgb;
+ vec2 edges=vec2(0.);
+ for(int j=0;j<4;j++){
+  vec2 dir=j==0?vec2(1,0):j==1?vec2(0,1):j==2?vec2(.707,.707):vec2(.707,-.707);
+  vec4 a=texture(edgeTex,st+dir*pixel),b=texture(edgeTex,st-dir*pixel);
+  vec2 stroke=abs(a.rg-b.rg);
+  if(min(a.r,b.r)>.97)stroke.x=max(stroke.x,.82*smoothstep(.006,.016,abs(a.a-b.a)));
+  edges=max(edges,stroke*(1.-max(a.b,b.b)));
+ }
+ float line=max(smoothstep(.16,.93,edges.x),.58*smoothstep(.32,1.,edges.y));
+ float ink=.93*opacity*line*(1.-center.b);
+ result=mix(color,vec4(.045,.043,.042,1.),ink);
+}`);
+g.linkProgram(pen);if(!g.getProgramParameter(pen,g.LINK_STATUS))throw Error(g.getProgramInfoLog(pen));
+const slot=name=>g.getUniformLocation(pen,name);
+g.useProgram(pen);g.uniform1i(slot('imageTex'),2);g.uniform1i(slot('edgeTex'),3);g.useProgram(p);
+let target=null;
+function paper(w,h){
+ if(target&&target.w===w&&target.h===h)return target;
+ if(target)target.release();
+ const ms=g.createFramebuffer(),single=g.createFramebuffer(),storage=[],layers=[];
+ const attachments=[g.COLOR_ATTACHMENT0,g.COLOR_ATTACHMENT1];
+ const release=()=>{for(const a of storage)g.deleteRenderbuffer(a);for(const t of layers)g.deleteTexture(t);g.deleteFramebuffer(ms);g.deleteFramebuffer(single)};
+ const samples=Math.min(4,g.getParameter(g.MAX_SAMPLES));
+ g.bindFramebuffer(g.FRAMEBUFFER,ms);
+ for(let i=0;i<3;i++){
+  const r=g.createRenderbuffer();storage.push(r);g.bindRenderbuffer(g.RENDERBUFFER,r);
+  g.renderbufferStorageMultisample(g.RENDERBUFFER,samples,i===2?g.DEPTH24_STENCIL8:g.RGBA8,w,h);
+  g.framebufferRenderbuffer(g.FRAMEBUFFER,i===2?g.DEPTH_STENCIL_ATTACHMENT:attachments[i],g.RENDERBUFFER,r)
+ }
+ g.drawBuffers(attachments);
+ let ok=g.checkFramebufferStatus(g.FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE;
+ g.bindFramebuffer(g.FRAMEBUFFER,single);
+ for(let i=0;i<2;i++){
+  const t=g.createTexture();layers.push(t);g.activeTexture(g.TEXTURE2+i);g.bindTexture(g.TEXTURE_2D,t);
+  g.texStorage2D(g.TEXTURE_2D,1,g.RGBA8,w,h);
+  for(const key of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER])g.texParameteri(g.TEXTURE_2D,key,g.LINEAR);
+  for(const key of [g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,key,g.CLAMP_TO_EDGE);
+  g.framebufferTexture2D(g.FRAMEBUFFER,attachments[i],g.TEXTURE_2D,t,0)
+ }
+ ok=ok&&g.checkFramebufferStatus(g.FRAMEBUFFER)===g.FRAMEBUFFER_COMPLETE;
+ g.bindFramebuffer(g.FRAMEBUFFER,null);g.activeTexture(g.TEXTURE0);
+ if(!ok){release();return target={w,h,release(){}}}
+ function resolve(amount){
+  g.bindFramebuffer(g.DRAW_FRAMEBUFFER,single);
+  for(let i=0;i<2;i++){
+   g.readBuffer(attachments[i]);g.drawBuffers(i?[g.NONE,attachments[i]]:[attachments[0]]);
+   g.blitFramebuffer(0,0,w,h,0,0,w,h,g.COLOR_BUFFER_BIT,g.NEAREST)
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER,null);g.disable(g.DEPTH_TEST);g.bindVertexArray(screen);g.useProgram(pen);
+  g.uniform1f(slot('widthPx'),Math.max(.86,Math.min(1.34,w/1100))*Math.min(1.5,devicePixelRatio));
+  g.uniform1f(slot('opacity'),amount);g.drawArrays(g.TRIANGLES,0,3);
+  g.bindVertexArray(null);g.useProgram(p);g.enable(g.DEPTH_TEST)
+ }
+ return target={w,h,ms,release,resolve}
+}
+
 function render(tag){
+const amount=1-(tour==='running'?finish:+textureSwitch.checked);
+const sheet=tag!==-2&&amount>0?paper(c.width,c.height):null;
+if(sheet?.ms)g.bindFramebuffer(g.FRAMEBUFFER,sheet.ms);
 g.uniform1i(loc('focusTag'),tag);g.uniform1f(loc('textured'),tour==='running'?finish:+textureSwitch.checked);
 g.uniform1f(loc('perspectiveOn'),+perspectiveSwitch.checked);
 g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT|g.STENCIL_BUFFER_BIT);
@@ -203,6 +301,7 @@ g.stencilFunc(g.NOTEQUAL,0,255);g.stencilOp(g.KEEP,g.KEEP,g.KEEP);
 draw(3);g.disable(g.STENCIL_TEST);
 if(terrainCount){g.bindVertexArray(capVAO);g.uniform1i(loc('passId'),2);g.drawArrays(g.TRIANGLES,count,terrainCount);g.bindVertexArray(null)}
 }
+sheet?.resolve?.(amount);
 }
 let ready=false,tour=matchMedia('(prefers-reduced-motion: reduce)').matches?'done':'waiting';
 let elapsed=0,prev=null,enteredAt=null,hovered=false,reveal=300,finish=1,orbitZoom=1;
