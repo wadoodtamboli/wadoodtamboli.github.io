@@ -51,7 +51,7 @@ vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*v.xy;
 gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(b)-v.z*sin(b)-bias)/270.,1.+perspectiveOn*(q.y*cos(b)-v.z*sin(b))/205.);}`);
 shader(g.FRAGMENT_SHADER,`
 uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
-in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;uniform highp sampler2D footprint;
+in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
 void main(){mask=vec4(0.,0.,1.,1.);if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
 int filterId=int(opts.y);
@@ -72,14 +72,13 @@ if((m==38||m==39||m==40||m==23||m==50)&&abs(n.z)>.95){
   col=mix(col,texture(tex,vec3(shifted,float(m))).rgb,.46);
 }
 // Outline the envelope only. Glazing and doors belong to the same silhouette.
-vec2 plan=(pos.xy-vec2(20.,0.))*vec2(200.,400.)/65536.+.5;
-bool insidePlan=textureLod(footprint,plan,0.).r>.5;
 bool lawn=m==23;
-bool roof=(k==8)&&pos.z>5.0;
-bool structure=k<=3||k==6||k==7||k==8||k==10||k==11||k==15||k==16||roof||(k==13&&m==20);
-if(k==8&&(m==23))structure=false;
-bool building=insidePlan&&structure&&!lawn;
-if(passId==0)mask=vec4(float(building),float(building&&roof&&n.z>.86),float(k==4||k>=17||k==5),1.);
+// Evaluate visible architectural surfaces directly. Fade out plinths
+// near grade without introducing a new edge across the surface.
+bool shell=k<=3||k==8||k==10||k==15||k==16||(k==11||k==12||k==13||k==14);
+float weight=smoothstep(4.35,6.4,pos.z);
+bool blocker=!shell&&!lawn&&(k==4||k==5||k==7||k>=17);
+if(passId==0)mask=vec4(shell&&!lawn?weight:0.,0.,float(blocker),1.);
 vec3 clay=m==20||m==21||m==22?vec3(.58,.62,.64):vec3(.945);
 if(lawn&&textured<1.){
  // Two fixed model-space scales, with a fine stipple at overview scale.
@@ -106,15 +105,7 @@ g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getPro
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
 for(let i=0;i<2;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,g.SHORT,false,12,i*6)}
 g.enable(g.DEPTH_TEST);g.disable(g.DITHER);g.bindTexture(g.TEXTURE_2D_ARRAY,g.createTexture());g.texStorage3D(g.TEXTURE_2D_ARRAY,9,g.RGBA8,256,256,64);
-// Projected upper-storey footprint, stored as runs of occupied texels.
-const occupancy=new Uint8Array(1024*1024);
-const spans=new DataView(Uint8Array.from(atob('qUEGALRBBgDQQQYA2kEGAKhFBgC1RQYAz0UGANtFBgCmSQYAuUkGAMtJBgDdSQYApE0GAL1NBgDITQYA3k0GAKJRBgDgUQYAoFUGAOJVBgCfWQYA5FkGAJ1dBgDmXQYAm2EGAOhhBgCZZQYA6WUGAJdpBgDraQYAgm0GAAFuBgCBcQYAAnIGAH91BgAEdgYAfnkGAAV6BgB9fQYABn4GAHyBBgAHggYAeoUGAAmGBgB5iQYACooGAHiNBgALjgYAd5EGAAySBgB1lQYADpYGAHSZBgAPmgYAc50GABCeBgByoQYAEaIGAHClBgATpgYAbakGABaqBgBsrQYAF64GAGixBgAbsgYAZbUGAB62BgBiuQYAIboGAF69BgAlvgYAW8EGACjCBgBaxQYAKcYGAFnJBgAqygYAWM0GACvOBgBX0QYALNIGAFfVBgAs1gYAVtkGAC3aBgBV3QYALt4GAFThBgAv4gYAU+UGADDmBgBS6QYAMeoGAFHtBgAy7gYAUPEGADPyBgBP9QYANPYGAE75BgA1+gYATv0GADX+BgBNAQcANgIHAEwFBwA3BgcASwkHADgKBwBKDQcAOQ4HAEkRBwA6EgcASRUHADoWBwBJGQcAOhoHAEkdBwA6HgcASSEHADoiBwBJJQcAOiYHAEkpBwA6KgcASS0HADouBwBKMQcAOjIHAEo1BwA5NgcASzkHADk6BwBLPQcAOT4HAEtBBwA5QgcAS0UHADhGBwBLSQcAOEoHAEtNBwA4TgcAS1EHADhSBwBMVQcAN1YHAExZBwA3WgcATF0HADdeBwBMYQcAN2IHAExlBwA3ZgcATWkHADZqBwBNbQcANm4HAE1xBwA2cgcATXUHADZ2BwBNeQcANnoHAE59BwA1fgcAToEHADWCBwBOhQcANYYHAE6JBwA1igcATo0HADWOBwBPkQcANJIHAE+VBwA0lgcAT5kHADSaBwBPnQcANJ4HAFChBwAzogcAUKUHADOmBwBQqQcAM6oHAFCtBwAzrgcAULEHADOyBwBRtQcAMrYHAFG5BwAyugcAUb0HADK+BwBRwQcAMsIHAFHFBwAyxgcAUskHADHKBwBSzQcAMc4HAFLRBwAx0gcAUtUHADHWBwBS2QcAMdoHAFPdBwAw3gcAU+EHADDiBwBT5QcAMOYHAFPpBwAw6gcAU+0HADDuBwBU8QcAL/IHAFT1BwAv9gcAVPkHAC/6BwBV/QcALv4HAFUBCAAuAggAVQUIAC4GCABVCQgALgoIAFUNCAAuDggAVREIAC4SCABVFQgALhYIAFYZCAAtGggAVh0IAC0eCABWIQgALSIIAFYlCAAtJggAVikIACwqCABXLQgALC4IAFcxCAAsMggAVzUIACw2CABXOQgALDoIAFc9CAArPggAWEEIACtCCABYRQgAK0YIAFhJCAArSggAWE0IACtOCABYUQgAKlIIAFlVCAAqVggAWVkIACpaCABZXQgAKl4IAFlhCAAqYggAWmUIAClmCABaaQgAKWoIAFptCAApbggAWnEIAClyCABadQgAKXYIAFt5CAAoeggAW30IACh+CABbgQgAKIIIAFuFCAAohggAW4kIACiKCABcjQgAJ44IAFyRCAAnkggAXJUIACeWCABcmQgAJ5oIAFydCAAnnggAXaEIACaiCABdpQgAJqYIAF2pCAAmqggAXa0IACauCABdsQgAJrIIAF61CAAmtggAXrkIACa6CABevQgAJr4IAF/BCAAmwggAX8UIACbGCABfyQgAJsoIAF/NCAAlzggAX9EIACXSCABf1QgAJdYIAF/ZCAAl2ggAYN0IACXeCABg4QgAJOIIAGDlCAAk5ggAYOkIACTqCABh7QgAJO4IAGHxCAAk8ggAYfUIACP2CABh+QgAI/oIAGL9CAAj/ggAYgEJACMCCQBiBQkAIwYJAGIJCQAiCgkAYg0JACIOCQBjEQkAIhIJAGMVCQAiFgkAYxkJACIaCQBjHQkAIR4JAGQhCQAhIgkAZCUJACEmCQBkKQkAISoJAGQtCQC9LQkAxi0JACAuCQBkMQkAuzEJAMgxCQAgMgkAZTUJAKY1CQCrNQkAuTUJAMo1CQAgNgkAZTkJAKQ5CQCsOQkAuDkJAMs5CQDXOQkA3jkJACA6CQBlPQkAoz0JAN89CQAgPgkAZUEJAKJBCQDgQQkAH0IJAGZFCQChRQkA4kUJAB9GCQBmSQkAoEkJAONJCQAfSgkAZk0JAJ9NCQDkTQkAH04JAGZRCQCdUQkA5VEJAB9SCQBnVQkAnFUJAOdVCQAeVgkAZ1kJAJtZCQDoWQkAHloJAGddCQCBXQkA/l0JAB5eCQBnYQkAf2EJAP9hCQAeYgkAZ2UJAH5lCQACZgkAHmYJAGhpCQB9aQkAA2oJAB1qCQBobQkAem0JAARuCQAdbgkAaHEJAHlxCQAHcgkAHXIJAGh1CQB3dQkACHYJAB12CQBpeQkAd3kJAAl6CQAdegkAaX0JAHV9CQAKfgkAHH4JAGmBCQB0gQkAC4IJAByCCQBqhQkAcoUJAA6GCQAchgkAaokJAHKJCQAPigkAHIoJABCOCQAcjgkAEZIJABuSCQATlgkAG5YJABSaCQAbmgkA'),v=>v.charCodeAt(0)).buffer);
-for(let j=0;j<spans.byteLength;j+=8)occupancy.fill(255,spans.getUint32(j,true),spans.getUint32(j+4,true));
-g.activeTexture(g.TEXTURE4);g.bindTexture(g.TEXTURE_2D,g.createTexture());
-g.texImage2D(g.TEXTURE_2D,0,g.R8,1024,1024,0,g.RED,g.UNSIGNED_BYTE,occupancy);
-g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.NEAREST);
-g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.NEAREST);
-g.uniform1i(loc('footprint'),4);g.activeTexture(g.TEXTURE0);
+
 // Reserve the last, unused array layer for repeatable monochrome lawn grain.
 const grain=new Uint8Array(256*256*4);
 let seed=1947;
@@ -237,21 +228,25 @@ void main(){
  vec4 color=texture(imageTex,st);
  vec2 pixel=widthPx/vec2(textureSize(edgeTex,0));
  vec3 center=texture(edgeTex,st).rgb;
- vec2 edges=vec2(0.);
+ // Measure coverage across the actual MSAA boundary. Reject narrow
+ // recesses and interior holes with samples along the outward normal.
+ float line=0.;
  for(int j=0;j<4;j++){
   vec2 dir=j==0?vec2(1,0):j==1?vec2(0,1):j==2?vec2(.707,.707):vec2(.707,-.707);
-  vec4 a=texture(edgeTex,st+dir*pixel),b=texture(edgeTex,st-dir*pixel);
-  vec2 stroke=abs(a.rg-b.rg);
-  
-  // Ignore gaps enclosed by the building rather than tracing every recess.
-  if(stroke.x>.15){
-   vec2 ray=dir*pixel*sign(b.r-a.r);
-   float closed=max(texture(edgeTex,st+ray*4.).r,texture(edgeTex,st+ray*8.).r);
-   stroke.x*=1.-smoothstep(.15,.9,closed);
+  vec2 stepUV=dir*pixel;
+  vec4 a=texture(edgeTex,st+stepUV),b=texture(edgeTex,st-stepUV);
+  float edge=abs(a.r-b.r)*(1.-max(a.b,b.b));
+  if(edge<.06)continue;
+  vec2 ray=stepUV*sign(b.r-a.r);
+  float enclosed=0.;
+  for(int h=0;h<5;h++){
+   vec2 at=st+ray*(3.5*exp2(float(h)));
+   if(any(lessThan(at,vec2(0.)))||any(greaterThan(at,vec2(1.))))break;
+   enclosed=max(enclosed,texture(edgeTex,at).r);
   }
-  edges=max(edges,stroke*(1.-max(a.b,b.b)));
+  line=max(line,edge*(1.-smoothstep(.1,.85,enclosed)));
  }
- float line=max(smoothstep(.16,.93,edges.x),.48*smoothstep(.32,1.,edges.y));
+ line=smoothstep(.07,1.,line);
  float ink=.87*opacity*line*(1.-center.b);
  result=mix(color,vec4(.045,.043,.042,1.),ink);
 }`);
@@ -292,7 +287,7 @@ function paper(w,h){
    g.blitFramebuffer(0,0,w,h,0,0,w,h,g.COLOR_BUFFER_BIT,g.NEAREST)
   }
   g.bindFramebuffer(g.FRAMEBUFFER,null);g.disable(g.DEPTH_TEST);g.bindVertexArray(screen);g.useProgram(pen);
-  g.uniform1f(slot('widthPx'),Math.max(.86,Math.min(1.34,w/1100))*Math.min(1.5,devicePixelRatio));
+  g.uniform1f(slot('widthPx'),Math.max(.85,Math.min(1.12,w/1250))*Math.min(1.5,devicePixelRatio));
   g.uniform1f(slot('opacity'),amount);g.drawArrays(g.TRIANGLES,0,3);
   g.bindVertexArray(null);g.useProgram(p);g.enable(g.DEPTH_TEST)
  }
