@@ -38,7 +38,7 @@ in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
 
 uniform vec4 cam;
-uniform float seconds;
+uniform float seconds;uniform int waterPass;
 float joint(float s,float halfWidth){
  float aa=max(fwidth(s)*.58,.001);
  return (1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(fract(s+.5)-.5)))*(1.-smoothstep(.36,1.,aa));
@@ -55,9 +55,10 @@ if(filterId==3&&k<17)discard;if(filterId==4&&(k==13&&(m==3||m==11||m==24||m==27|
 if(opts.x>=0.&&(passId==1?float(l)>=opts.x:float(l)!=opts.x||pos.z>opts.w))discard;
 if(dot(pos,clipper.xyz)>clipper.w)discard;
 if(passId==4){frag=vec4(1.);return;}
+if(waterPass==1&&passId==0&&(m==27))discard;
 vec4 base=colors[m];
 vec2 coords=vec2(uv.x,1.-uv.y);
-vec3 col=base.a>.5?texture(tex,vec3(coords,float(m))).rgb:base.rgb;
+vec3 col=base.a>.5?texture(tex,vec3(coords,float(m)),-.55).rgb:base.rgb;
 // Outline the envelope only. Glazing and doors belong to the same silhouette.
 bool lawn=m==11;
 // Evaluate visible architectural surfaces directly. Fade out plinths
@@ -89,24 +90,29 @@ if(textured>.001){
  vec3 tangent=normalize(cross(abs(n.z)>.65?vec3(0,1,0):vec3(0,0,1),n));
  vec3 bitangent=cross(n,tangent);
  // Packed signed tangent normal, roughness and albedo variation.
- vec4 detail=texture(tex,vec3(uvM/(lawn?29.:12.),63.));
+ vec4 detail=texture(tex,vec3(uvM/(lawn?3.7:2.4),63.));
  vec2 slope=detail.rg*2.-1.;
- float relief=lawn?.29:((m==1||m==2||m==23||m==24||m==25||m==26||m==32||m==57)?.115:.025);
+ float relief=lawn?.09:((m==1||m==2||m==23||m==24||m==25||m==26||m==32||m==57)?.035:.009);
  if(lawn){
-  float turfShade=texture(tex,vec3(pos.xy/420.,63.)).b;
-  col=mix(vec3(.335,.445,.225),vec3(.50,.59,.31),turfShade)*(.88+.24*detail.a);
+  // World-space turf with a fine close-up grain and quiet distant tone.
+  float tuft=texture(tex,vec3(pos.xy/44.,63.),-.35).g;
+  float midTone=texture(tex,vec3(pos.xy/93.,63.)).a;
+  float blades=texture(tex,vec3(pos.xy*vec2(.81,.43),63.)).r;
+  vec3 turf=texture(tex,vec3(pos.xy/3.85,float(m)),-.35).rgb;
+  col=mix(vec3(.405,.513,.283),turf,.33)
+      *(.996+.066*(midTone-.5)+.16*(tuft-.5)+.14*(detail.a-.5)+.19*(blades-.5));
  }else if((m==1||m==2||m==23||m==24||m==25||m==26||m==32||m==57)){
-  col=clamp(col,.16,.96)*(.92+.13*detail.a);
+  col*=.985+.03*detail.a;
   shine=.075*(1.-detail.b);
  }
  if(glazing||river){
   float band=0.,frame=0.,variation=0.;
   if(river){
    vec2 u=pos.xy;
-   vec2 waves=texture(tex,vec3(u*vec2(.014,.055)+vec2(seconds*.019,.0),63.)).rg+
-    texture(tex,vec3(u*vec2(.008,.021)-vec2(.009,.003)*seconds,63.)).gb-1.;
-   waves.y+=.29*sin(u.y*2.7+sin(u.x*.76+seconds)+seconds*.8);
-   slope=waves;relief=.33;shine=.8;gloss=86.;
+   vec2 waves=texture(tex,vec3(u*vec2(.041,.132)+vec2(seconds*.019,.0),63.)).rg+
+    texture(tex,vec3(u*vec2(.019,.054)-vec2(.009,.003)*seconds,63.)).gb-1.;
+   waves.y+=.12*sin(u.y*6.7+sin(u.x*.76+seconds)+seconds*.8);
+   slope=waves;relief=.122;shine=.42;gloss=86.;
   }else{
    slope*=.16;relief=.03;shine=.38;gloss=96.;
 
@@ -116,8 +122,9 @@ if(textured>.001){
   float fresnel=pow(1.-clamp(dot(n,eye),0.,1.),3.);
   vec3 sky=environment(r);
   if(river){
-   float current=texture(tex,vec3(pos.xy/370.+vec2(seconds*.002,0.),63.)).r;
-   col=mix(mix(vec3(.08,.30,.32),vec3(.22,.49,.51),current),sky,.21+.6*fresnel)+.10*slope.y;
+   float current=texture(tex,vec3(pos.xy/76.+vec2(seconds*.002,0.),63.)).r;
+   current+=.105*sin(pos.y*2.8+sin(pos.x*1.4+seconds*.8)+seconds*.62);
+   col=mix(mix(vec3(.155,.351,.36),vec3(.235,.44,.45),current),sky,.21+.6*fresnel)+.043*slope.y;
   }else{
    col=mix(vec3(.17,.29,.34),sky,.43+.4*fresnel)+variation;
    col=mix(col,vec3(.17,.235,.255),band*.75);
@@ -127,6 +134,16 @@ if(textured>.001){
  }else{
   n=normalize(n+relief*(tangent*slope.x+bitangent*slope.y));
   if((m==12||m==13||m==14||m==15||m==38||m==42||m==52)){shine=.32;gloss=38.;col=mix(col,environment(reflect(-eye,n)),.25);}
+ }
+
+ // Resolve physical tile joints independently of the source bitmap.
+ if( false && abs(normal0.z)>.8){
+  vec2 grid=pos.xy/.3;
+  float grout=max(joint(grid.x,.006),joint(grid.y,.006));
+  float seedTile=fract(52.982*fract(dot(floor(grid),vec2(.06711,.00584))));
+  float closeUp=1.-smoothstep(.16,.55,max(fwidth(grid.x),fwidth(grid.y)));
+  col*=1.+.042*closeUp*(seedTile-.5)-.31*grout;
+  shine*=1.-grout;
  }
  n=normalize(mix(normal0,n,textured));
 }
@@ -150,7 +167,7 @@ if(texel>0. && direct>0. && all(lessThan(abs(solar),vec3(.998)))){
 float light=mix(.59+.10*n.z+.47*direct*visibility,.51+.13*n.z+.52*direct*visibility,textured);
 light=mix(light,1.,selfLight*textured);
 col+=vec3(1.,.97,.91)*textured*shine*visibility*pow(max(dot(reflect(-sunlight,n),eye),0.),gloss);
-frag=vec4(mix(col*light,vec3(.75,.1,.22),tag==focusTag&&clipper.w>250.?.52:0.),1.);}`);
+frag=vec4(mix(col*light,vec3(.75,.1,.22),tag==focusTag&&clipper.w>250.?.52:0.),waterPass==2?1.-.19*textured:1.);}`);
 g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));g.useProgram(p);
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
 for(let i=0;i<2;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,g.SHORT,false,12,i*6)}
@@ -169,6 +186,11 @@ let a=-.39,b=.62,x=0,y=0,gap=0,selectedTag=-1,drag,dirty=true,pt,last='',limit=1
 const textureSwitch=$('textures'),perspectiveSwitch=$('perspective');
 textureSwitch.onchange=perspectiveSwitch.onchange=()=>{dirty=true;$('proj').textContent=perspectiveSwitch.checked?'Perspective':'Orthographic'};
 const values=new Int16Array(buf),capVAO=g.createVertexArray(),capBuffer=g.createBuffer();
+// Draw only water indices over completed opaque surfaces.
+const liquid=[],liquidBuffer=g.createBuffer();
+for(let i=0;i<values.length;i+=18){const m=values[i+5]&63;if(m==27)liquid.push(i/6,i/6+1,i/6+2)}
+g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,liquidBuffer);
+g.bufferData(g.ELEMENT_ARRAY_BUFFER,new Uint32Array(liquid),g.STATIC_DRAW);
 g.bindVertexArray(capVAO);g.bindBuffer(g.ARRAY_BUFFER,capBuffer);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,3,g.FLOAT,false,12,0);g.bindVertexArray(null);
 const sun=$('sunBox'),az=$('azimuth'),alt=$('altitude'),cast=$('shadows');
 const res=Math.min(g.getParameter(g.MAX_TEXTURE_SIZE),matchMedia('(pointer:coarse)').matches?2048:4096);
@@ -395,7 +417,21 @@ g.uniform1i(loc('focusTag'),tag);g.uniform1f(loc('textured'),tour==='running'?fi
 g.uniform1f(loc('perspectiveOn'),+perspectiveSwitch.checked);
 g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT|g.STENCIL_BUFFER_BIT);
 function draw(id){g.uniform1i(loc('passId'),id);g.drawArrays(g.TRIANGLES,0,id===3?6:buf.byteLength/12)}
+const translucent=tag!==-2&&amount<1&&liquid.length>0;
+g.uniform1i(loc('waterPass'),translucent?1:0);
 draw(0);if(tag===-2)return;
+if(translucent){
+ g.uniform1i(loc('waterPass'),2);
+ if(sheet?.ms)g.drawBuffers([g.COLOR_ATTACHMENT0,g.NONE]);
+ // Only blend the nearest water surface, even where the mesh folds.
+ g.colorMask(false,false,false,false);
+ g.drawElements(g.TRIANGLES,liquid.length,g.UNSIGNED_INT,0);
+ g.colorMask(true,true,true,true);g.depthFunc(g.EQUAL);
+ g.enable(g.BLEND);g.blendFuncSeparate(g.SRC_ALPHA,g.ONE_MINUS_SRC_ALPHA,g.ONE,g.ONE_MINUS_SRC_ALPHA);
+ g.drawElements(g.TRIANGLES,liquid.length,g.UNSIGNED_INT,0);
+ g.disable(g.BLEND);g.depthFunc(g.LESS);g.uniform1i(loc('waterPass'),0);
+ if(sheet?.ms)g.drawBuffers([g.COLOR_ATTACHMENT0,g.COLOR_ATTACHMENT1]);
+}
 if(mode==='floor'){
 g.colorMask(false,false,false,false);draw(1);
 g.colorMask(true,true,true,true);g.depthFunc(g.EQUAL);draw(1);g.depthFunc(g.LESS);

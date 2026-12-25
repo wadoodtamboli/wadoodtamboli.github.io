@@ -57,7 +57,7 @@ if(dot(pos,clipper.xyz)>clipper.w)discard;
 if(passId==4){frag=vec4(1.);return;}
 vec4 base=colors[m];
 vec2 coords=vec2(uv.x,1.-uv.y);
-vec3 col=base.a>.5?texture(tex,vec3(coords,float(m))).rgb:base.rgb;
+vec3 col=base.a>.5?texture(tex,vec3(coords,float(m)),-.55).rgb:base.rgb;
 // Outline the envelope only. Glazing and doors belong to the same silhouette.
 bool lawn=m==17||m==18;
 // Evaluate visible architectural surfaces directly. Fade out plinths
@@ -89,24 +89,29 @@ if(textured>.001){
  vec3 tangent=normalize(cross(abs(n.z)>.65?vec3(0,1,0):vec3(0,0,1),n));
  vec3 bitangent=cross(n,tangent);
  // Packed signed tangent normal, roughness and albedo variation.
- vec4 detail=texture(tex,vec3(uvM/(lawn?29.:12.),63.));
+ vec4 detail=texture(tex,vec3(uvM/(lawn?3.7:2.4),63.));
  vec2 slope=detail.rg*2.-1.;
- float relief=lawn?.29:((m==0||m==3||m==4||m==40||m==41||m==42||m==43||m==44||m==45||m==46||m==47||m==50)?.115:.025);
+ float relief=lawn?.09:((m==0||m==3||m==4||m==40||m==41||m==42||m==43||m==44||m==45||m==46||m==47||m==50)?.035:.009);
  if(lawn){
-  float turfShade=texture(tex,vec3(pos.xy/420.,63.)).b;
-  col=mix(vec3(.335,.445,.225),vec3(.50,.59,.31),turfShade)*(.88+.24*detail.a);
+  // World-space turf with a fine close-up grain and quiet distant tone.
+  float tuft=texture(tex,vec3(pos.xy/44.,63.),-.35).g;
+  float midTone=texture(tex,vec3(pos.xy/93.,63.)).a;
+  float blades=texture(tex,vec3(pos.xy*vec2(.81,.43),63.)).r;
+  vec3 turf=texture(tex,vec3(pos.xy/3.85,float(m)),-.35).rgb;
+  col=mix(vec3(.405,.513,.283),turf,.33)
+      *(.996+.066*(midTone-.5)+.16*(tuft-.5)+.14*(detail.a-.5)+.19*(blades-.5));
  }else if((m==0||m==3||m==4||m==40||m==41||m==42||m==43||m==44||m==45||m==46||m==47||m==50)){
-  col=clamp(col,.16,.96)*(.92+.13*detail.a);
+  col*=.985+.03*detail.a;
   shine=.075*(1.-detail.b);
  }
  if(glazing||river){
   float band=0.,frame=0.,variation=0.;
   if(river){
    vec2 u=pos.xy;
-   vec2 waves=texture(tex,vec3(u*vec2(.014,.055)+vec2(seconds*.019,.0),63.)).rg+
-    texture(tex,vec3(u*vec2(.008,.021)-vec2(.009,.003)*seconds,63.)).gb-1.;
-   waves.y+=.29*sin(u.y*2.7+sin(u.x*.76+seconds)+seconds*.8);
-   slope=waves;relief=.33;shine=.8;gloss=86.;
+   vec2 waves=texture(tex,vec3(u*vec2(.041,.132)+vec2(seconds*.019,.0),63.)).rg+
+    texture(tex,vec3(u*vec2(.019,.054)-vec2(.009,.003)*seconds,63.)).gb-1.;
+   waves.y+=.12*sin(u.y*6.7+sin(u.x*.76+seconds)+seconds*.8);
+   slope=waves;relief=.122;shine=.42;gloss=86.;
   }else{
    slope*=.16;relief=.03;shine=.38;gloss=96.;
 
@@ -116,8 +121,9 @@ if(textured>.001){
   float fresnel=pow(1.-clamp(dot(n,eye),0.,1.),3.);
   vec3 sky=environment(r);
   if(river){
-   float current=texture(tex,vec3(pos.xy/370.+vec2(seconds*.002,0.),63.)).r;
-   col=mix(mix(vec3(.08,.30,.32),vec3(.22,.49,.51),current),sky,.21+.6*fresnel)+.10*slope.y;
+   float current=texture(tex,vec3(pos.xy/76.+vec2(seconds*.002,0.),63.)).r;
+   current+=.105*sin(pos.y*2.8+sin(pos.x*1.4+seconds*.8)+seconds*.62);
+   col=mix(mix(vec3(.155,.351,.36),vec3(.235,.44,.45),current),sky,.21+.6*fresnel)+.043*slope.y;
   }else{
    col=mix(vec3(.17,.29,.34),sky,.43+.4*fresnel)+variation;
    col=mix(col,vec3(.17,.235,.255),band*.75);
@@ -127,6 +133,16 @@ if(textured>.001){
  }else{
   n=normalize(n+relief*(tangent*slope.x+bitangent*slope.y));
   if((m==20||m==21||m==22||m==23||m==24||m==25)){shine=.32;gloss=38.;col=mix(col,environment(reflect(-eye,n)),.25);}
+ }
+
+ // Resolve physical tile joints independently of the source bitmap.
+ if( m==50 && abs(normal0.z)>.8){
+  vec2 grid=pos.xy/.60;
+  float grout=max(joint(grid.x,.006),joint(grid.y,.006));
+  float seedTile=fract(52.982*fract(dot(floor(grid),vec2(.06711,.00584))));
+  float closeUp=1.-smoothstep(.16,.55,max(fwidth(grid.x),fwidth(grid.y)));
+  col*=1.+.042*closeUp*(seedTile-.5)-.31*grout;
+  shine*=1.-grout;
  }
  n=normalize(mix(normal0,n,textured));
 }
