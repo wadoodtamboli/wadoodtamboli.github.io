@@ -53,6 +53,17 @@ shader(g.FRAGMENT_SHADER,`
 uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
 in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform int focusTag,passId;uniform float textured;
+
+uniform vec4 cam;
+uniform float seconds;
+float joint(float s,float halfWidth){
+ float aa=max(fwidth(s)*.58,.001);
+ return (1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(fract(s+.5)-.5)))*(1.-smoothstep(.36,1.,aa));
+}
+vec3 environment(vec3 r){
+ float clouds=texture(tex,vec3(r.xy*.023+r.z*.017,63.)).r;
+ return mix(vec3(.24,.31,.32),mix(vec3(.85,.91,.95),vec3(.28,.49,.68),smoothstep(.02,.9,r.z)),smoothstep(-.16,.09,r.z))+.065*(clouds-.5);
+}
 void main(){mask=vec4(0.,0.,1.,1.);if(passId==2||passId==3){frag=vec4(125.,19.,42.,255.)/255.;return;}int k=(tag>>6)&31,m=tag&63,l=tag>>11;vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
 int filterId=int(opts.y);
 if(filterId==1&&k!=8&&k!=15&&k!=16)discard;
@@ -88,6 +99,61 @@ if(lawn&&textured<1.){
  float broad=textureLod(tex,vec3(q/123.,63.),0.).g;
  clay=vec3(.878+.205*(fine-.5)+.045*(broad-.5));
 }
+
+// Two channels carry 16-bit depth for contact occlusion.
+float depth16=round(gl_FragCoord.z*65534.);
+mask.ga=vec2(floor(depth16/256.),mod(depth16,256.))/255.;
+vec3 eye=vec3(-sin(cam.x)*cos(cam.y),-cos(cam.x)*cos(cam.y),sin(cam.y));
+vec3 normal0=n;
+float shine=0.,gloss=24.,selfLight=0.;
+if(textured>.001){
+ bool glazing=(m==20||m==21||m==22);
+ bool river=(m==60);
+ vec2 uvM=abs(n.z)>.65?pos.xy:vec2(abs(n.x)>abs(n.y)?pos.y:pos.x,pos.z);
+ vec3 tangent=normalize(cross(abs(n.z)>.65?vec3(0,1,0):vec3(0,0,1),n));
+ vec3 bitangent=cross(n,tangent);
+ // Packed signed tangent normal, roughness and albedo variation.
+ vec4 detail=texture(tex,vec3(uvM/(lawn?29.:12.),63.));
+ vec2 slope=detail.rg*2.-1.;
+ float relief=lawn?.29:((m==0||m==1||m==2||m==3||m==4||m==7||m==8||m==9||m==38||m==39||m==40||m==45||m==46||m==47||m==48||m==49||m==50||m==51||m==52||m==53||m==54||m==56||m==57||m==58||m==59)?.115:.025);
+ if(lawn){
+  float turfShade=texture(tex,vec3(pos.xy/420.,63.)).b;
+  col=mix(vec3(.335,.445,.225),vec3(.50,.59,.31),turfShade)*(.88+.24*detail.a);
+ }else if((m==0||m==1||m==2||m==3||m==4||m==7||m==8||m==9||m==38||m==39||m==40||m==45||m==46||m==47||m==48||m==49||m==50||m==51||m==52||m==53||m==54||m==56||m==57||m==58||m==59)){
+  col=clamp(col,.16,.96)*(.92+.13*detail.a);
+  shine=.075*(1.-detail.b);
+ }
+ if(glazing||river){
+  float band=0.,frame=0.,variation=0.;
+  if(river){
+   vec2 u=pos.xy;
+   vec2 waves=texture(tex,vec3(u*vec2(.014,.055)+vec2(seconds*.019,.0),63.)).rg+
+    texture(tex,vec3(u*vec2(.008,.021)-vec2(.009,.003)*seconds,63.)).gb-1.;
+   waves.y+=.29*sin(u.y*2.7+sin(u.x*.76+seconds)+seconds*.8);
+   slope=waves;relief=.33;shine=.8;gloss=86.;
+  }else{
+   slope*=.16;relief=.03;shine=.38;gloss=96.;
+
+  }
+  n=normalize(n+relief*(tangent*slope.x+bitangent*slope.y));
+  vec3 r=reflect(-eye,n);
+  float fresnel=pow(1.-clamp(dot(n,eye),0.,1.),3.);
+  vec3 sky=environment(r);
+  if(river){
+   float current=texture(tex,vec3(pos.xy/370.+vec2(seconds*.002,0.),63.)).r;
+   col=mix(mix(vec3(.08,.30,.32),vec3(.22,.49,.51),current),sky,.21+.6*fresnel)+.10*slope.y;
+  }else{
+   col=mix(vec3(.17,.29,.34),sky,.43+.4*fresnel)+variation;
+   col=mix(col,vec3(.17,.235,.255),band*.75);
+   col=mix(col,vec3(.76,.78,.76),frame);
+  }
+  selfLight=.46;
+ }else{
+  n=normalize(n+relief*(tangent*slope.x+bitangent*slope.y));
+  if((m==24||m==25||m==26||m==27||m==28)){shine=.32;gloss=38.;col=mix(col,environment(reflect(-eye,n)),.25);}
+ }
+ n=normalize(mix(normal0,n,textured));
+}
 col=mix(clay,col,textured);
 if(passId==1){frag=vec4(col*.095,.14);return;}
 if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
@@ -95,11 +161,19 @@ if(focusTag==-2){frag=vec4(float(m+1),float(k+1),float(l+1),255.)/255.;return;}
 float direct=max(dot(n,sunlight),0.);
 float visibility=1.;
 vec3 sc=solar*.5+.5;
+vec3 receiver=cross(dFdx(sc),dFdy(sc));
+vec2 gradient=abs(receiver.z)>1e-12?clamp(-receiver.xy/receiver.z,vec2(-3.),vec2(3.)):vec2(0.);
 if(texel>0. && direct>0. && all(lessThan(abs(solar),vec3(.998)))){
  sc.z-=.00011+texel*1.0*min(4.,sqrt(max(0.,1.-direct*direct))/max(.05,direct));
- visibility=texture(shadowTex,sc);
+ visibility=0.;
+ for(int j=0;j<8;j++){
+  float a=float(j)*2.4;
+  vec2 tap=vec2(cos(a),sin(a))*sqrt(float(j)+.5)*texel*.71;visibility+=.125*texture(shadowTex,sc+vec3(tap,dot(tap,gradient)));
+ }
 }
-float light=.59+.10*n.z+.47*direct*visibility;
+float light=mix(.59+.10*n.z+.47*direct*visibility,.51+.13*n.z+.52*direct*visibility,textured);
+light=mix(light,1.,selfLight*textured);
+col+=vec3(1.,.97,.91)*textured*shine*visibility*pow(max(dot(reflect(-sunlight,n),eye),0.),gloss);
 frag=vec4(mix(col*light,vec3(.75,.1,.22),tag==focusTag&&clipper.w>250.?.52:0.),1.);}`);
 g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getProgramInfoLog(p));g.useProgram(p);
 let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
@@ -222,11 +296,32 @@ out vec2 st;
 void main(){st=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);gl_Position=vec4(st*2.-1.,0.,1.);}`);
 attachPen(g.FRAGMENT_SHADER,`
 in vec2 st;out vec4 result;
-uniform sampler2D imageTex,edgeTex;
+uniform highp sampler2D imageTex,edgeTex;
 uniform float widthPx,opacity;
+float viewDepth(vec2 uv){
+ ivec2 size=textureSize(edgeTex,0);vec4 s=texelFetch(edgeTex,clamp(ivec2(uv*vec2(size)),ivec2(0),size-1),0);
+ return dot(s.ga,vec2(256.,1.))*255./65534.;
+}
+float contact(vec2 uv,vec2 pixel){
+ float z=viewDepth(uv),sum=0.;
+ if(z<.01)return 1.;
+ // Opposing samples cancel the slope of planar faces.
+ for(int j=0;j<8;j++){
+  float a=float(j)*2.4;
+  vec2 size=vec2(textureSize(edgeTex,0));vec2 v=round(vec2(cos(a),sin(a))*pixel*size*(2.5+float(j)*1.65))/size;
+  float l=z-viewDepth(uv+v),r=z-viewDepth(uv-v);
+  vec2 dz=vec2(l,r);
+  vec2 valid=1.-smoothstep(vec2(.006),vec2(.038),abs(dz));
+  sum+=max(0.,dot(valid,clamp(dz*750.,-1.,1.))-.12);
+ }
+ return 1.-min(.23,sum*.034);
+}
+
 void main(){
  vec4 color=texture(imageTex,st);
  vec2 pixel=widthPx/vec2(textureSize(edgeTex,0));
+ if(opacity<1.&&color.a>.99)color.rgb*=mix(contact(st,pixel),1.,opacity);
+ if(opacity<=0.){result=color;return;}
  vec3 center=texture(edgeTex,st).rgb;
  // Measure coverage across the actual MSAA boundary. Reject narrow
  // recesses and interior holes with samples along the outward normal.
@@ -296,7 +391,7 @@ function paper(w,h){
 
 function render(tag){
 const amount=1-(tour==='running'?finish:+textureSwitch.checked);
-const sheet=tag!==-2&&amount>0?paper(c.width,c.height):null;
+const sheet=tag!==-2?paper(c.width,c.height):null;
 if(sheet?.ms)g.bindFramebuffer(g.FRAMEBUFFER,sheet.ms);
 g.uniform1i(loc('focusTag'),tag);g.uniform1f(loc('textured'),tour==='running'?finish:+textureSwitch.checked);
 g.uniform1f(loc('perspectiveOn'),+perspectiveSwitch.checked);
@@ -397,7 +492,7 @@ if(Math.abs(gap-target)>.01||limit!==end){gap+=(target-gap)*.18;limit=end;dirty=
 if(!dirty&&!pt)return;dirty=false;
 let w=Math.round(r.width*Math.min(1.5,devicePixelRatio)),h=Math.round(r.height*Math.min(1.5,devicePixelRatio));if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
 let z=mode==='floor'?heights[floor+2]:18,s=Math.min(w/165,h/(108+gap*15))*2*scale*orbitZoom;
-g.uniform4f(loc('cam'),a,b,s/w,s/h);g.uniform4f(loc('pan'),x,y,gap,z);
+g.uniform1f(loc('seconds'),performance.now()*.001);g.uniform4f(loc('cam'),a,b,s/w,s/h);g.uniform4f(loc('pan'),x,y,gap,z);
 g.uniform4f(loc('opts'),mode==='floor'?floor+2:tour==='running'?-2:-1,parts.selectedIndex,floor===-2?-15:z-.35,(heights[floor+3]??300));
 g.uniform4f(loc('clipper'),+(i===0),+(i===1),+(i===2),limit);
 shadowPass();if(pt){render(-2);let d=new Uint8Array(4);g.readPixels(Math.floor(pt[0]*w/r.width),h-1-Math.floor(pt[1]*h/r.height),1,1,g.RGBA,g.UNSIGNED_BYTE,d);
