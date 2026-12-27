@@ -793,14 +793,14 @@ function tourStep(now,r){
  // A short acceleration and deceleration leave a steady orbit through the reveal.
  const phase=t<2?t*t/4:t>18?18-(20-t)*(20-t)/4:t-1;
  a=-.39+Math.PI*2*phase/18;
- b=.44+.08*Math.sin(phase*Math.PI/18)-.20*(ramp(9,12.5)-ramp(16,19.9));
- orbitZoom=1.22-.43*ramp(3,9)+.21*ramp(14,20);
+ b=.44;
+ orbitZoom=1.16-.16*ramp(6,12);
  reveal=t<8?-11+95*(.68*t/8+.32*ramp(0,8)):300;
  gap=4.5*(ramp(9.6,12.3)-ramp(16.7,19.4));
  const coastEase=(l,h)=>ease(Math.max(0,Math.min(1,(time-l)/(h-l))));
  finish=1-ramp(12.6,13.45)+ramp(15.15,16.05)-(restoreTexture?0:coastEase(32,34));
  coastal=coastEase(19,26)-coastEase(26.8,34);
- a=-.39+Math.PI*time/17;b+=.31*coastal;
+ a=-.39+Math.PI*time/17;b+=.15*coastal;
  textureSwitch.checked=finish>=.5;
  const status=time>=27.6?'Returning to convention center':time>=25.5?'Goa · Coastal context':time>=19.5?'Assembling Goa':t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
  if($('viewStatus').textContent!==status)$('viewStatus').textContent=status;
