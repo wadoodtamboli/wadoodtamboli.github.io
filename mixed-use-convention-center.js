@@ -800,7 +800,7 @@ function tourStep(now,r){
  const coastEase=(l,h)=>ease(Math.max(0,Math.min(1,(time-l)/(h-l))));
  finish=1-ramp(12.6,13.45)+ramp(15.15,16.05)-(restoreTexture?0:coastEase(32,34));
  coastal=coastEase(19,26)-coastEase(26.8,34);
- a=-.39+Math.PI*time/17;b+=.15*coastal;
+ a=-.39+Math.PI*time/11;b+=.15*coastal;
  textureSwitch.checked=finish>=.5;
  const status=time>=27.6?'Returning to convention center':time>=25.5?'Goa · Coastal context':time>=19.5?'Assembling Goa':t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
  if($('viewStatus').textContent!==status)$('viewStatus').textContent=status;

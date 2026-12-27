@@ -779,7 +779,7 @@ function tourStep(now,r){
  gap=8.5*(ramp(9.6,12.3)-ramp(16.7,19.4));
  const smooth=(lo,hi)=>ease(Math.max(0,Math.min(1,(time-lo)/(hi-lo))));
  region=macroReady?smooth(19,26)-smooth(26.8,34):0;
- if(macroReady)a=.62+Math.PI*time/17;b+=.15*region;
+ if(macroReady)a=.62+Math.PI*time/11;b+=.15*region;
  finish=1-ramp(12.6,13.45)+ramp(15.15,16.05)-(restoreTexture?0:smooth(duration-2,duration));
  textureSwitch.checked=finish>=.5;
  const status=time>=27.6?'Returning to La Rivera':time>=25.5?'Haridwar · Ganga':time>=19.5&&macroReady?'Assembling Haridwar':t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
