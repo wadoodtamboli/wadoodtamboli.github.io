@@ -84,12 +84,21 @@ const figures=entourage([[46.44, -0.83, 1.7776, 276, "talk", 0.949, -0.0052, 0.0
 const merged=new Int16Array(buf.byteLength/2+figures.length);
  merged.set(new Int16Array(buf));merged.set(figures,buf.byteLength/2);buf=merged.buffer;
 }
+const contextResponse = await fetch('orchha-context.bin');
+const contextBytes = await new Response(contextResponse.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const stone = new Image();
+stone.src = 'orchha-stone.jpg';
+await stone.decode();
+const combined = new Uint8Array(buf.byteLength + contextBytes.byteLength);
+combined.set(new Uint8Array(buf));
+combined.set(new Uint8Array(contextBytes), buf.byteLength);
 let p=g.createProgram();
 function shader(type,src){let s=g.createShader(type);g.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+src);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(s));g.attachShader(p,s)}
 shader(g.VERTEX_SHADER,`
 layout(location=0) in vec3 xyz;layout(location=1) in vec3 extra;
 uniform mat3 sunBasis;out vec3 solar;uniform vec4 cam,pan,clipper,opts;uniform int passId;uniform float perspectiveOn;out vec3 pos;out vec2 uv;flat out int tag;
 void main(){tag=int(extra.z);uv=extra.xy/200.;pos=xyz/vec3(400.,400.,1000.);
+if(((tag>>6)&31)==29){pos=xyz/180.;uv=extra.xy/30000.;}
 if(passId==2){pos=xyz;tag=2<<11;}
 if(passId==3||passId==6){
 vec2 pts[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
@@ -100,7 +109,7 @@ int storey=tag>>11;
 vec3 v=pos;v.z+=float(storey-2)*pan.z-pan.w;
 solar=(sunBasis*vec3(v.xy,v.z+pan.w-2.))/vec3(92.,92.,115.);
 if(passId==4){gl_Position=vec4(solar,1.);return;}
-float a=cam.x,b=cam.y;
+v.xy-=vec2(18.,-5.);float a=cam.x,b=cam.y;
 int mat=tag&63,kind=(tag>>6)&31;
 // Submillimetre priority between overlapping finishes, pavement and soil.
 float bias=kind==9?-.004:float((kind*7+mat)%13)*.0001;
@@ -108,7 +117,7 @@ if(passId>=2)bias=0.;
 vec2 q=mat2(cos(a),sin(a),-sin(a),cos(a))*v.xy;
 gl_Position=vec4((q.x+pan.x)*cam.z,(q.y*sin(b)+v.z*cos(b)+pan.y)*cam.w,(q.y*cos(b)-v.z*sin(b)-bias)/270.,1.+perspectiveOn*(q.y*cos(b)-v.z*sin(b))/205.);}`);
 shader(g.FRAGMENT_SHADER,`
-uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
+uniform highp sampler2D fortStone;uniform highp sampler2DShadow shadowTex;uniform vec3 sunlight;uniform float texel;
 in vec3 solar;in vec3 pos;in vec2 uv;flat in int tag;layout(location=0) out vec4 frag;layout(location=1) out vec4 mask;
 uniform highp sampler2DArray tex;uniform vec4 colors[64],opts,clipper;uniform bool hideFigures;uniform int focusTag,passId;uniform float textured;
 
@@ -234,6 +243,35 @@ if(textured>.001){
  }
  n=normalize(mix(normal0,n,textured));
 }
+if(k==29){
+ float grain=texture(tex,vec3(pos.xy*.28,63.)).g;
+ col=vec3(.72,.61,.46);
+ if(m<4)col=mix(texture(fortStone,uv).rgb,vec3(.72,.61,.48),m==2?.32:.14);
+ if(m>=5 && m<=8){
+ vec2 st=abs(n.z)>.65?pos.xy:vec2(abs(n.x)>.65?pos.y:pos.x,pos.z);
+ vec2 patchUV=abs(fract(st/vec2(15.,9.)) *2.-1.);
+ vec3 plaster=texture(fortStone,vec2(.036,.905)+patchUV*vec2(.208,.044)).rgb;
+ vec2 second=abs(fract(st.yx/vec2(8.6,12.7)) *2.-1.);
+ plaster=mix(plaster,texture(fortStone,vec2(.044,.909)+second*vec2(.19,.04)).rgb,.48);
+ plaster=mix(plaster,vec3(.69,.59,.48),.24);
+ vec2 tile=st/(abs(n.z)>.65?vec2(1.15,.72):vec2(1.2,.44));
+ tile.x+=mod(floor(tile.y),2.)*.5;
+ vec2 edge=abs(fract(tile)-.5);
+ float joint=smoothstep(.46,.5,max(edge.x,edge.y));
+ col=plaster*vec3(1.08,1.03,.98)*(.96+.10*fract(sin(dot(floor(tile),vec2(36.5,79.2)))*4821.)-.16*joint);
+ if(abs(n.z)>.65)col=mix(col,vec3(.692,.607,.505),.52)-.045*joint;
+ if(m==6)col*=1.09;
+ if(m==8)col*=.86;
+ if(m==7)col*=vec3(1.,.72,.56);
+ }
+ 
+ 
+ if(m==9)col=vec3(.29,.39,.18);
+ if(m==10)col=vec3(.59,.565,.52);
+ if(m==11)col=abs(n.z)<.25?vec3(.43,.33,.24):vec3(.425,.535,.275);
+ col*=.91+.17*grain; if(m==11 && abs(n.z)>.25)col*=.89+.22*fract(sin(dot(floor(pos.xy*13.),vec2(12.9898,78.233)))*43758.5453);
+ shine=0.;
+}
 col=mix(clay,col,textured);
  if(k==31||tag==354){
  if(focusTag==-2)discard;
@@ -270,7 +308,13 @@ g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(g.getPro
  for(const key of [g.TEXTURE_WRAP_S,g.TEXTURE_WRAP_T])g.texParameteri(g.TEXTURE_2D,key,g.CLAMP_TO_EDGE);
  g.uniform1i(g.getUniformLocation(p,'soilField'),6);g.activeTexture(g.TEXTURE0);
 g.uniform1i(g.getUniformLocation(p,'hideFigures'),showPeople?0:1);
-let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,buf,g.STATIC_DRAW);
+let loc=n=>g.getUniformLocation(p,n);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.activeTexture(g.TEXTURE7);
+g.bindTexture(g.TEXTURE_2D,g.createTexture());
+g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,stone);
+g.generateMipmap(g.TEXTURE_2D);
+g.uniform1i(loc('fortStone'),7);
+g.activeTexture(g.TEXTURE0);
+g.bufferData(g.ARRAY_BUFFER,combined,g.STATIC_DRAW);
 for(let i=0;i<2;i++){g.enableVertexAttribArray(i);g.vertexAttribPointer(i,3,g.SHORT,false,12,i*6)}
 g.enable(g.DEPTH_TEST);g.disable(g.DITHER);g.bindTexture(g.TEXTURE_2D_ARRAY,g.createTexture());g.texStorage3D(g.TEXTURE_2D_ARRAY,9,g.RGBA8,256,256,64);
 
@@ -320,7 +364,7 @@ function shadowPass(){
  g.uniformMatrix3fv(loc('sunBasis'),false,[u,-v*t,-v*r,v,u*t,u*r,0,r,-t]);
  g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,dummy);
  g.bindFramebuffer(g.FRAMEBUFFER,fb);g.viewport(0,0,res,res);g.clear(g.DEPTH_BUFFER_BIT);
- g.uniform1i(loc('passId'),4);g.drawArrays(g.TRIANGLES,0,buf.byteLength/12);
+ g.uniform1i(loc('passId'),4);g.drawArrays(g.TRIANGLES,0,combined.byteLength/12);
  g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,c.width,c.height);g.bindTexture(g.TEXTURE_2D,depth);g.activeTexture(g.TEXTURE0);
 }
 let capKey='',count=0,terrainCount=0;
@@ -513,7 +557,7 @@ if(sheet?.ms)g.bindFramebuffer(g.FRAMEBUFFER,sheet.ms);
 g.uniform1i(loc('focusTag'),tag);g.uniform1f(loc('textured'),tour==='running'?finish:+textureSwitch.checked);
 g.uniform1f(loc('perspectiveOn'),+perspectiveSwitch.checked);
 g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT|g.STENCIL_BUFFER_BIT);
-function draw(id){g.uniform1i(loc('passId'),id);g.drawArrays(g.TRIANGLES,0,id===3?6:buf.byteLength/12)}
+function draw(id){g.uniform1i(loc('passId'),id);g.drawArrays(g.TRIANGLES,0,id===3?6:combined.byteLength/12)}
 draw(0);if(tag===-2)return;
 if((reveal<300||axis.selectedIndex===2)&&limit<4){g.uniform1i(loc("passId"),6);g.drawArrays(g.TRIANGLES,0,6)}
 if(mode==='floor'){
@@ -610,7 +654,7 @@ if(Math.abs(gap-target)>.01||limit!==end){gap+=(target-gap)*.18;limit=end;dirty=
 
 if(!dirty&&!pt)return;dirty=false;
 let w=Math.round(r.width*Math.min(1.5,devicePixelRatio)),h=Math.round(r.height*Math.min(1.5,devicePixelRatio));if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
-let z=mode==='floor'?heights[floor+2]:2,s=Math.min(w/165,h/(92+gap*4))*2*scale*orbitZoom;
+let z=mode==='floor'?heights[floor+2]:2,s=Math.min(w/315,h/(244+gap*4))*2*scale*orbitZoom;
 g.uniform1f(loc('seconds'),performance.now()*.001);g.uniform4f(loc('cam'),a,b,s/w,s/h);g.uniform4f(loc('pan'),x,y,gap,z);
 g.uniform4f(loc('opts'),mode==='floor'?floor+2:tour==='running'?-2:-1,parts.selectedIndex,floor===-2?-15:z-.35,(heights[floor+3]??300));
 g.uniform4f(loc('clipper'),+(i===0),+(i===1),+(i===2),limit);
