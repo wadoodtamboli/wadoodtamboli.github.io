@@ -794,19 +794,20 @@ function tourStep(now,r){
  const phase=t<2?t*t/4:t>18?18-(20-t)*(20-t)/4:t-1;
  a=-.39+Math.PI*2*phase/18;
  b=.44+.08*Math.sin(phase*Math.PI/18)-.20*(ramp(9,12.5)-ramp(16,19.9));
- orbitZoom=.79+.21*ramp(14,20);
+ orbitZoom=1.22-.43*ramp(3,9)+.21*ramp(14,20);
  reveal=t<8?-11+95*(.68*t/8+.32*ramp(0,8)):300;
  gap=4.5*(ramp(9.6,12.3)-ramp(16.7,19.4));
  const coastEase=(l,h)=>ease(Math.max(0,Math.min(1,(time-l)/(h-l))));
  finish=1-ramp(12.6,13.45)+ramp(15.15,16.05)-(restoreTexture?0:coastEase(32,34));
- coastal=coastEase(19.5,25.5)-coastEase(27.6,33);
- a+=.29*coastal;b+=.31*coastal;
+ coastal=coastEase(19,26)-coastEase(26.8,34);
+ a=-.39+Math.PI*time/17;b+=.31*coastal;
  textureSwitch.checked=finish>=.5;
  const status=time>=27.6?'Returning to convention center':time>=25.5?'Goa · Coastal context':time>=19.5?'Assembling Goa':t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
  if($('viewStatus').textContent!==status)$('viewStatus').textContent=status;
  dirty=true;selectedTag=-1;pt=null;
  if(time===34){window.portfolioTrack?.('model_animation_complete');a=-.39;stopIntro()}
 }
+let lastContextTick=performance.now();
 function frame(){
 requestAnimationFrame(frame);let r=c.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight){prev=null;enteredAt=null;return}
 tourStep(performance.now(),r);
@@ -818,7 +819,13 @@ if(Math.abs(gap-target)>.01||limit!==end){gap+=(target-gap)*.18;limit=end;dirty=
 
 if(tour!=='running'){
  if(coast.checked&&(mode!=='whole'||parts.selectedIndex!==0||perspectiveSwitch.checked)){coast.checked=false;x=y=0;scale=1;a=-.39;b=.44}
- const next=coast.checked?1:0;if(next!==coastal)dirty=true;coastal=next;
+ const dest=+coast.checked;
+ if(coastal!==dest){
+ const dt=Math.min(80,performance.now()-lastContextTick);
+ coastal+=Math.sign(dest-coastal)*Math.min(Math.abs(dest-coastal),dt/3600*(.15+3*coastal*(1-coastal)));
+ dirty=true;
+ }
+ lastContextTick=performance.now();
  if(coastal&&textureSwitch.checked&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&performance.now()-coastTime>65){dirty=true;coastTime=performance.now()}
 }
 if(!dirty&&!pt)return;dirty=false;

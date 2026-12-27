@@ -438,7 +438,7 @@ wide.onchange=()=>{
 };
 async function loadHaridwar(){
  const im=new Image();im.src='haridwar.jpg';
- const response=await fetch('haridwar.bin');
+ const response=await fetch('haridwar-clear.bin');
  if(!response.ok)throw Error('Haridwar mesh unavailable');
  const [mesh]=await Promise.all([new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),im.decode()]);
  g.activeTexture(g.TEXTURE7);g.bindTexture(g.TEXTURE_2D,g.createTexture());
@@ -765,12 +765,12 @@ function tourStep(now,r){
  const phase=t<2?t*t/4:t>18?18-(20-t)*(20-t)/4:t-1;
  a=.62+Math.PI*2*phase/18;
  b=.51+.08*Math.sin(phase*Math.PI/18)-.35*(ramp(9,12.5)-ramp(16,19.9));
- orbitZoom=.79+.21*ramp(14,20);
+ orbitZoom=1.22-.43*ramp(3,9)+.21*ramp(14,20);
  reveal=t<8?-10.4+58.4*(.68*t/8+.32*ramp(0,8)):300;
  gap=8.5*(ramp(9.6,12.3)-ramp(16.7,19.4));
  const smooth=(lo,hi)=>ease(Math.max(0,Math.min(1,(time-lo)/(hi-lo))));
- region=macroReady?smooth(19.5,25.5)-smooth(27.6,33):0;
- if(macroReady)a=.62+Math.PI/8*(time<2?time*time/4:time>32?32-(34-time)**2/4:time-1);b+=.36*region;
+ region=macroReady?smooth(19,26)-smooth(26.8,34):0;
+ if(macroReady)a=.62+Math.PI*time/17;b+=.36*region;
  finish=1-ramp(12.6,13.45)+ramp(15.15,16.05)-(restoreTexture?0:smooth(duration-2,duration));
  textureSwitch.checked=finish>=.5;
  const status=time>=27.6?'Returning to La Rivera':time>=25.5?'Haridwar · Ganga':time>=19.5&&macroReady?'Assembling Haridwar':t<8?'Horizontal section · '+Math.round(t/8*100)+'%':t<9.6?'Full model':t<16.7?'Exploded floors':'Reassembling floors';
@@ -778,6 +778,7 @@ function tourStep(now,r){
  dirty=true;selectedTag=-1;pt=null;
  if(time===duration){window.portfolioTrack?.('model_animation_complete');a=.62;stopIntro()}
 }
+let lastContextTick=performance.now();
 function frame(){
 requestAnimationFrame(frame);let r=c.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight){prev=null;enteredAt=null;return}
 tourStep(performance.now(),r);
@@ -790,7 +791,13 @@ if(Math.abs(gap-target)>.01||limit!==end){gap+=(target-gap)*.18;limit=end;dirty=
 if(textureSwitch.checked&&tour!=='running'&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&performance.now()-waterFrame>66){dirty=true;waterFrame=performance.now()}
 if(tour!=='running'){
  if(wide.checked&&(mode!=='whole'||parts.selectedIndex!==0||perspectiveSwitch.checked)){wide.checked=false;x=y=0;scale=1;a=.62;b=.51}
- if(region!==+wide.checked)dirty=true;region=+wide.checked;
+ const dest=+wide.checked;
+ if(region!==dest){
+ const dt=Math.min(80,performance.now()-lastContextTick);
+ region+=Math.sign(dest-region)*Math.min(Math.abs(dest-region),dt/3600*(.15+3*region*(1-region)));
+ dirty=true;
+ }
+ lastContextTick=performance.now();
 }
 if(!dirty&&!pt)return;dirty=false;
 let w=Math.round(r.width*Math.min(1.5,devicePixelRatio)),h=Math.round(r.height*Math.min(1.5,devicePixelRatio));if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
